@@ -1,8 +1,11 @@
 name: Dakota binaries image
 # Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx and extest, built with the freedesktop SDK), a files-only image the main image will consume by digest.
+# plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
+#   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, checks it, pushes on testing. sign: signs the digest, then moves
+#   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
 # Pull request (paths bins/** and this file): builds and checks the image, pushes and signs nothing.
 # testing push: builds only when the inputs changed (the inputs tag `inputs-<hash>` of the bins/ tree and this workflow does not point at the signed `testing`
-#   image); pushes `<date>-<sha>` and `inputs-<hash>`, then the sign job signs the digest and only then moves `testing` to it.
+#   image); pushes `<date>-<sha>` and `inputs-<hash>`, then the sign job signs the digest and only then moves `testing`.
 # main push: retags the signed `testing` image to `latest` (no rebuild; fails unless testing verifies with bins/dakota-bins.pub).
 # Manual dispatch: always builds (on testing it also publishes and signs, on main it promotes, on another ref it only validates).
 on:
@@ -23,17 +26,18 @@ concurrency:
 permissions: {}
 
 jobs:
-  build:
-    name: Build the binaries image
+  plan:
+    name: Plan the binaries build
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 10
     permissions:
       contents: read
-      packages: write
+      packages: read
     outputs:
-      published: ${{ steps.push.outputs.published }}
-      digest: ${{ steps.push.outputs.digest }}
+      skip: ${{ steps.plan.outputs.skip }}
+      tag: ${{ steps.plan.outputs.tag }}
+      matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -49,10 +53,15 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Inputs hash and skip decision
+      - name: Matrix, inputs hash and skip decision
         id: plan
         run: |
           set -uo pipefail
+          # the matrix: one entry per component of components.tsv
+          comps=$(grep -vE '^[[:space:]]*(#|$)' bins/components.tsv | cut -f1)
+          [ -n "${comps}" ] || { echo "::error::no component in bins/components.tsv"; exit 1; }
+          for c in ${comps}; do grep -qE "^FROM .* AS ${c}\$" bins/Containerfile || { echo "::error::component ${c} has no stage in bins/Containerfile"; exit 1; }; done
+          echo "matrix=$(python3 -c 'import json,sys; print(json.dumps({"include":[{"component":c} for c in sys.argv[1:]]}))' ${comps})" >> "$GITHUB_OUTPUT"
           # the inputs of the build: every tracked file of bins/ and this workflow
           h=$(git ls-files -z bins .github/workflows/bins.yml | xargs -0 sha256sum | sha256sum | cut -c1-16)
           echo "tag=inputs-${h}" >> "$GITHUB_OUTPUT"
@@ -64,45 +73,109 @@ jobs:
           cosign verify --key bins/dakota-bins.pub "${IMAGE}@${tested}" > /dev/null 2>&1 || { echo "testing does not verify: building"; exit 0; }
           echo "testing is the signed build of inputs-${h}: nothing to build"
           echo "skip=true" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.component }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - name: Maximize build space
-        if: steps.plan.outputs.skip != 'true'
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
-      - name: Build
-        if: steps.plan.outputs.skip != 'true'
+      - name: Build the component stage
+        env:
+          COMPONENT: ${{ matrix.component }}
         run: |
           set -euo pipefail
           # builder.env is KEY=VALUE lines, parsed here and never sourced
           builder=$(sed -n 's/^BUILDER=//p' bins/builder.env)
-          max=$(sed -n 's/^MAX_GLIBC=//p' bins/builder.env)
           [[ "${builder}" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
-          podman build --timestamp 0 --build-arg BUILDER="${builder}" --build-arg MAX_GLIBC="${max}" -f bins/Containerfile -t "${IMAGE}:build" bins
-      - name: Check the layout and that the dakota-layers installer accepts it
-        if: steps.plan.outputs.skip != 'true'
+          podman build --timestamp 0 --target "${COMPONENT}" --build-arg BUILDER="${builder}" -f bins/Containerfile -t "component-${COMPONENT}" bins
+          c=$(podman create --entrypoint '["/nonexistent"]' "component-${COMPONENT}")
+          mkdir -p "/tmp/tree/${COMPONENT}"
+          podman cp "${c}:/out/." "/tmp/tree/${COMPONENT}"
+          podman rm "${c}" > /dev/null
+          # tar keeps the file modes through the artifact
+          tar --numeric-owner -C "/tmp/tree/${COMPONENT}" -cf "/tmp/${COMPONENT}.tar" .
+          ls -l "/tmp/${COMPONENT}.tar"
+      - name: Upload the component tree
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: component-${{ matrix.component }}
+          path: /tmp/${{ matrix.component }}.tar
+          if-no-files-found: error
+          retention-days: 3
+
+  assemble:
+    name: Assemble the binaries image
+    needs: [plan, build]
+    # explicit: a skipped upstream job (plan found nothing to build) must skip this one, and a failed component must not
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.build.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      published: ${{ steps.push.outputs.published }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Download the component trees
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: component-*
+          path: /tmp/artifacts
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Assemble the trees and check the layout
         run: |
           set -euo pipefail
-          c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")
-          mkdir /tmp/bins-tree
-          podman cp "${c}:/." /tmp/bins-tree
-          podman rm "${c}" > /dev/null
-          cd /tmp/bins-tree
+          mkdir -p bins/out
+          for c in $(grep -vE '^[[:space:]]*(#|$)' bins/components.tsv | cut -f1); do
+            mkdir -p "bins/out/${c}"
+            tar --numeric-owner -C "bins/out/${c}" -xf "/tmp/artifacts/component-${c}/${c}.tar"
+          done
+          bins/lib/assemble.sh bins/out bins/components.tsv
+          max=$(sed -n 's/^MAX_GLIBC=//p' bins/builder.env)
+          bins/lib/check-glibc.sh bins/out "${max}"
+          cd bins/out
           ls -l . scx extest
           grep -qx scx COMPONENTS && grep -qx extest COMPONENTS
           test -s SOURCE && test -s BUILDINFO && test -d LICENSES
           test -s scx/schedulers.tsv && test -s extest/lib64/libextest.so
           if test -s extest/lib/libextest.so; then echo "extest: x86_64 and i686"; else echo "::warning::no i686 libextest.so"; fi
-          cat BUILDINFO | head -40
+          head -40 BUILDINFO
           cd "${GITHUB_WORKSPACE}"
           # the main image's installer must work unchanged on this layout
-          BINARIES_ROOT=/tmp/bins-tree SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/install-scx.sh
+          BINARIES_ROOT=bins/out SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/install-scx.sh
           SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/gen-schedulers.sh
           python3 -I tests/check_scx_tree.py /tmp/bins-install
+      - name: Build the files-only image
+        run: podman build --timestamp 0 -f bins/Containerfile.image -t "${IMAGE}:build" bins
       - name: Push
         id: push
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/testing' && steps.plan.outputs.skip != 'true'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/testing'
         run: |
           set -euo pipefail
           day=$(date -u +%Y%m%d)
-          for tag in "${day}-${GITHUB_SHA::7}" "${{ steps.plan.outputs.tag }}"; do
+          for tag in "${day}-${GITHUB_SHA::7}" "${{ needs.plan.outputs.tag }}"; do
             podman tag "${IMAGE}:build" "${IMAGE}:${tag}"
             podman push --digestfile=/tmp/digestfile "${IMAGE}:${tag}"
           done
@@ -112,8 +185,8 @@ jobs:
   # the signing key is the secret BINS_SIGNING_SECRET of the `signing` environment (not the key of the main image)
   sign:
     name: Sign the binaries image and move testing
-    needs: build
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.published == 'true' }}
+    needs: assemble
+    if: ${{ !cancelled() && needs.assemble.result == 'success' && needs.assemble.outputs.published == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: signing
@@ -138,7 +211,7 @@ jobs:
         env:
           COSIGN_EXPERIMENTAL: false
           COSIGN_PRIVATE_KEY: ${{ secrets.BINS_SIGNING_SECRET }}
-          DIGEST: ${{ needs.build.outputs.digest }}
+          DIGEST: ${{ needs.assemble.outputs.digest }}
         run: |
           set -euo pipefail
           # old bundle format on purpose, same flags as the main image
@@ -178,3 +251,20 @@ jobs:
           skopeo copy --preserve-digests "docker://${IMAGE}@${digest}" "docker://${IMAGE}:latest"
           cosign verify --key bins/dakota-bins.pub "${IMAGE}:latest" > /dev/null
           echo "latest is ${digest}"
+
+  # one stable check for a ruleset later (not required by any ruleset yet): passes when every job succeeded or was skipped by plan
+  bins:
+    name: bins
+    if: always()
+    needs: [plan, build, assemble, sign, promote]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fail when a needed job failed or was cancelled
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: ${RESULTS}"
+          case " ${RESULTS} " in
+            *" failure "* | *" cancelled "*) echo "::error::a bins job failed or was cancelled"; exit 1 ;;
+          esac
