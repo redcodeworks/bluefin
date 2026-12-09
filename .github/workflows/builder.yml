@@ -1,0 +1,118 @@
+name: Dakota builder image
+# Builds ghcr.io/redcodeworks/dakota-builder (builder/): Ubuntu 26.04 (digest-pinned) with the apt toolchain of bins/toolchain-packages.txt baked in.
+# Pull request (paths below): builds only, no push, no signing.
+# testing push (same paths): pushes `<date>-<sha>`, then `sign` signs the digest with BINS_SIGNING_SECRET and only then moves `testing`.
+# Manual dispatch: always builds; on testing it also publishes and signs, on another ref it only validates. No schedule.
+on:
+  pull_request:
+    branches: [testing]
+    paths: ['builder/**', 'bins/builder.env', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
+  push:
+    branches: [testing]
+    paths: ['builder/**', 'bins/builder.env', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/redcodeworks/dakota-builder
+
+concurrency:
+  group: builder-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  build:
+    name: Build the builder image
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      published: ${{ steps.push.outputs.published }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        run: |
+          set -euo pipefail
+          # bins/builder.env is KEY=VALUE lines, parsed here and never sourced
+          base=$(sed -n 's/^BUILDER=//p' bins/builder.env)
+          [[ "${base}" =~ @(sha256:[0-9a-f]{64})$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
+          digest=${BASH_REMATCH[1]}
+          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" -f builder/Containerfile -t "${IMAGE}:build" bins
+          c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")
+          mkdir /tmp/ext
+          podman cp "${c}:/usr/share/dakota-builder/packages.txt" /tmp/ext/
+          podman rm "${c}" > /dev/null
+          grep '^#' /tmp/ext/packages.txt
+          # the label: the tool versions and the versions of the packages named in toolchain-packages.txt (a metadata-only second build on the cached layers)
+          list=$(grep '^# \(rustc\|cargo\|clang-22\|bpftool\)' /tmp/ext/packages.txt | tr '\n' ';')
+          for p in $(grep -vE '^[[:space:]]*(#|$)' bins/toolchain-packages.txt); do list+=$(awk -F'\t' -v p="${p}" '$1 == p { printf "%s=%s;", $1, $2 }' /tmp/ext/packages.txt); done
+          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" --label "io.redcodeworks.dakota-builder.packages=${list}" -f builder/Containerfile -t "${IMAGE}:build" bins
+      - name: Check the toolchain runs in the built image
+        run: |
+          set -euo pipefail
+          for cmd in "rustc --version" "cargo --version" "clang-22 --version" "clang-22 --print-targets" "bpftool --version" "ldd --version"; do
+            echo "+ ${cmd}"
+            podman run --rm --entrypoint '["/bin/sh","-c"]' "${IMAGE}:build" "${cmd} | head -20"
+          done
+          # the BPF backend must be there
+          podman run --rm --entrypoint '["/bin/sh","-c"]' "${IMAGE}:build" "clang-22 --print-targets | grep -qiE '^[[:space:]]+bpf\\b'"
+      - name: Push
+        id: push
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/testing'
+        run: |
+          set -euo pipefail
+          tag="$(date -u +%Y%m%d)-${GITHUB_SHA::7}"
+          podman tag "${IMAGE}:build" "${IMAGE}:${tag}"
+          podman push --digestfile=/tmp/digestfile "${IMAGE}:${tag}"
+          echo "digest=$(< /tmp/digestfile)" >> "$GITHUB_OUTPUT"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign the builder image and move testing
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: signing
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Sign the digest, verify it, then move testing
+        env:
+          COSIGN_EXPERIMENTAL: false
+          COSIGN_PRIVATE_KEY: ${{ secrets.BINS_SIGNING_SECRET }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "${IMAGE}@${DIGEST}"
+          cosign verify --key bins/dakota-bins.pub "${IMAGE}@${DIGEST}" > /dev/null
+          skopeo copy --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:testing"
+          cosign verify --key bins/dakota-bins.pub "${IMAGE}:testing" > /dev/null
+          echo "testing is ${DIGEST}, signed"

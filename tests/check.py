@@ -45,6 +45,16 @@ for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.re
 if str(_bins["bins"].get("if", "")).strip() != "always()":
     fail("bins.yml: the aggregate job `bins` must run with `if: always()`")
 
+# builder.yml: the sign job sits behind build
+_bb = yaml.safe_load((root / ".github/workflows/builder.yml").read_text())["jobs"]
+_c = str(_bb["sign"].get("if", ""))
+if "!cancelled()" not in _c or "needs.build.result" not in _c:
+    fail(f"builder.yml: the sign job needs `!cancelled()` and `needs.build.result` in its `if`, got {_c!r}")
+else:
+    print("ok builder.yml sign condition")
+if not (root / "builder/Containerfile").is_file():
+    fail("builder/Containerfile is missing")
+
 # bins/: the builder is pinned by digest, every component of components.tsv has a stage and a directory, scripts parse
 _benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
 if not re.search(r"@sha256:[0-9a-f]{64}$", _benv.get("BUILDER", "")):
