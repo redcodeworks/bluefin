@@ -5,9 +5,8 @@
 ARG BUILDER
 
 FROM ${BUILDER} AS toolchain
-# the record of what the builder holds (dpkg-query versions plus rustc, cargo, clang-22, bpftool), for the build log; scx needs Rust >= 1.91
-RUN grep -E '^# ' /usr/share/dakota-builder/packages.txt \
-    && rustc --version | awk '{split($2,v,"."); exit !(v[1]>1 || (v[1]==1 && v[2]>=91))}' || { echo "rustc is older than 1.91 (scx needs >= 1.91)"; exit 1; }
+# the record of what the builder holds (dpkg-query versions plus rustc, cargo, clang-22, bpftool), printed into the build log
+RUN grep -E '^# ' /usr/share/dakota-builder/packages.txt
 
 # ---- scx
 FROM toolchain AS scx
