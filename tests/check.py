@@ -69,6 +69,11 @@ for _wf in ("build.yml", "test.yml"):
 for _wf in ("test.yml", "require-testing-branch.yml"):
     if "pull_request" not in _triggers(_wf):
         fail(f"{_wf}: must keep its pull_request trigger")
+_t = (root / ".github/workflows/test.yml").read_text()
+if re.search(r"podman\s+build|docker\s+build|buildx", _t):
+    fail("test.yml must not build images (no builds on dev branches)")
+if "check_scx_tree.py" not in (root / ".github/workflows/build.yml").read_text():
+    fail("build.yml must run tests/check_scx_tree.py on the files of the built image")
 print("ok path filters")
 
 # builder.yml: the sign job sits behind build

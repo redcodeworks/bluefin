@@ -37,12 +37,13 @@ is GNOME OS / BuildStream based, has no rpm or dnf, and may have no shell, so th
 - PR titles are one line, at most 140 characters; detail goes in the body. The agent ends its turn at the push; the hub's `ci-watch` relays failures.
 
 ## Workflows (`.github/workflows/`)
-- `test.yml` (PRs into testing and main): jobs `test` (tests/check.py, cosign verify of the octarine-bins pin, build of the `scx` stage and `check_scx_tree.py`) and `secrets` (gitleaks).
+- `test.yml` (PRs into testing and main): jobs `test` (tests/check.py and the cosign verifies of the octarine-bins pin and of the dakota-builder digest; no image build at all, asserted by tests/check.py) and `secrets` (gitleaks).
 - `require-testing-branch.yml` (PRs into main): job `require-testing-branch`: the head must be `testing` of this repo AND `:testing` must carry the revision label equal to the PR head SHA
   and verify with `cosign.pub` (fails at once with "testing build of <sha> is not finished or not signed yet"; re-run the check after the testing build is done).
 - `build.yml`: push to `testing` builds, pushes `testing` and `testing-<date>` and signs (job `Sign image`, environment `signing`); push to `main` (the merged promotion) promotes the
   signed testing image whose revision label is the testing head to `latest` and the date tag, and rebuilds only if there is none; the daily 10:05 UTC schedule (main) and dispatch rebuild
   and sign. Jobs `promote`, `build` (`Build and push image`), `sign`. Lesson: a job behind a skipped upstream job needs `!cancelled() && needs.<job>.result == 'success'`; tests/check.py asserts it for `sign`.
+- The scx tree check (`tests/check_scx_tree.py`) runs on `testing` in `build.yml`, on the files copied out of the BUILT main image; there is no PR-time build.
 - `bins.yml`: the dakota-bins pipeline (below). `builder.yml`: the dakota-builder image. Neither has a `pull_request` trigger.
 
 ## Signing
