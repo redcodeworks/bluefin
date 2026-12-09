@@ -1,0 +1,9 @@
+{
+    "default": [{"type": "reject"}],
+    "transports": {
+        "docker": {
+            "ghcr.io/example/other": [{"type": "insecureAcceptAnything"}],
+            "": [{"type": "insecureAcceptAnything"}]
+        }
+    }
+}
