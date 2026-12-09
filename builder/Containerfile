@@ -1,6 +1,6 @@
 # The dakota-builder image: the digest-pinned freedesktop SDK 26.08 base (BUILDER in bins/builder.env) plus the SDK extensions the component builds need,
 # installed ONCE here and published and signed (.github/workflows/builder.yml), so the matrix builds can pull one pinned image instead of resolving the
-# floating `//26.08` extension refs in every job. The exact installed refs and ostree commits are in /usr/share/dakota-builder/extensions.txt.
+# floating `//26.08` extension refs in every job. The exact installed refs with their FULL ostree commits (`flatpak info --show-commit`, one `ref<TAB>commit` line each) are in /usr/share/dakota-builder/extensions.txt.
 # `flatpak run` cannot be used in a build (bwrap is refused: no user namespaces), so the extensions are installed with `flatpak install` (needs no bwrap) and
 # their files are put where the toolchain looks for them.
 ARG BUILDER_BASE
@@ -12,7 +12,11 @@ RUN flatpak install -y --noninteractive flathub \
     && mkdir -p /usr/lib/sdk /usr/share/dakota-builder \
     && ln -s ${rt}/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08/active/files /usr/lib/sdk/rust-stable \
     && ln -s ${rt}/org.freedesktop.Sdk.Extension.llvm23/x86_64/26.08/active/files /usr/lib/sdk/llvm23 \
-    && { echo "# base ${BASE_DIGEST}"; flatpak list --runtime --columns=application,branch,commit; } > /usr/share/dakota-builder/extensions.txt \
+    && { echo "# base ${BASE_DIGEST}"; \
+         echo "# flatpak $(flatpak --version); list columns: $(flatpak list --columns=help | tr '\n' ' ')"; \
+         for ref in $(flatpak list --runtime --columns=ref); do printf '%s\t%s\n' "${ref}" "$(flatpak info --show-commit "${ref}")"; done; \
+         echo "# human view (application, branch, active commit prefix):"; \
+         flatpak list --runtime --columns=application,branch,active | sed 's/^/# /'; } > /usr/share/dakota-builder/extensions.txt \
     && cat /usr/share/dakota-builder/extensions.txt
 ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LABEL org.opencontainers.image.title="dakota-builder" \
