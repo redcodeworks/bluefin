@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=SteamOS
+Comment=Steam Big Picture with gamescope as the compositor, run from the steambox distrobox. Settings: /usr/share/dakota-layers/steamos-session.conf
+Exec=/usr/libexec/dakota-layers/steamos-session
+TryExec=/usr/libexec/dakota-layers/steamos-session
+Type=Application
+DesktopNames=gamescope

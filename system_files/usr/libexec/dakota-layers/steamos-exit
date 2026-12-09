@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# Ends the SteamOS session (Steam Big Picture with gamescope, started by steamos-session): `steam -shutdown` inside the distrobox, a bounded wait for the
+# session to end, then SIGTERM to the session's OWN processes if it is still there. Those are found through the run file $XDG_RUNTIME_DIR/dakota-steamos-session.run
+# that steamos-session writes (wrapper pid and the pid of its distrobox child); never a broad pkill, so a per-game or nested gamescope of another session is
+# untouched. Works from the GNOME app grid, a terminal, SSH or another VT (only the user's environment is needed, no DISPLAY). Always exits 0.
+# For tests: DAKOTA_STEAMOS_WAIT (seconds, default 10), DAKOTA_STEAMOS_PROC (default /proc).
+set -uo pipefail
+tag=dakota-steamos-session
+box=${STEAMBOX:-steambox}
+runfile=${XDG_RUNTIME_DIR:-/tmp}/dakota-steamos-session.run
+wait_s=${DAKOTA_STEAMOS_WAIT:-10}
+proc=${DAKOTA_STEAMOS_PROC:-/proc}
+
+log() {
+	logger -t "${tag}" -- "steamos-exit: $*" 2>/dev/null || true
+	echo "steamos-exit: $*" >&2
+}
+# alive PID: a number, signalable, and (guard against a recycled pid) its command line is the session wrapper
+alive() {
+	[[ "$1" =~ ^[0-9]+$ ]] || return 1
+	env kill -0 "$1" 2>/dev/null || return 1
+	tr '\0' ' ' <"${proc}/$1/cmdline" 2>/dev/null | grep -q steamos-session
+}
+
+wrapper=$(sed -n 's/^wrapper=//p' "${runfile}" 2>/dev/null | head -n1)
+child=$(sed -n 's/^child=//p' "${runfile}" 2>/dev/null | head -n1)
+if [[ ! -e "${runfile}" ]]; then
+	log "no SteamOS session is running (no ${runfile}); nothing to do"
+	exit 0
+fi
+if ! alive "${wrapper}"; then
+	rm -f -- "${runfile}"
+	log "no SteamOS session is running (the run file was stale and is removed); nothing to do"
+	exit 0
+fi
+
+log "asking Steam to shut down (distrobox enter -n ${box} -- steam -shutdown)"
+timeout 20 distrobox enter -n "${box}" -- steam -shutdown >/dev/null 2>&1 || log "steam -shutdown did not succeed (is Steam running in the box?)"
+n=0
+limit=$((wait_s * 2))
+while alive "${wrapper}" && ((n < limit)); do
+	sleep 0.5
+	n=$((n + 1))
+done
+if ! alive "${wrapper}"; then
+	log "the SteamOS session ended"
+	exit 0
+fi
+log "the session is still running after ${wait_s} s: sending SIGTERM to its processes (wrapper ${wrapper}, child ${child:-none})"
+if [[ "${child}" =~ ^[0-9]+$ ]]; then env kill -TERM "${child}" 2>/dev/null || true; fi
+env kill -TERM "${wrapper}" 2>/dev/null || true
+exit 0

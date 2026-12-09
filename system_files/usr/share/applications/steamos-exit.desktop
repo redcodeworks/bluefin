@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=Exit SteamOS session
+Comment=Ends the SteamOS (Steam Big Picture with gamescope) session through steam -shutdown, and stops it if it does not end
+Exec=/usr/libexec/dakota-layers/steamos-exit
+Icon=application-exit
+Terminal=false
+Type=Application
+Categories=Game;System;
