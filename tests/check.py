@@ -135,10 +135,23 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         print("ok policy rule:", rule)
 
+# system_files/ mirrors / of the image: no old top-level directories, every file lands under /usr or /etc
+for _old in ("kargs.d", "sysctl.d", "limits.d", "registries.d"):
+    if (root / _old).exists():
+        fail(f"top-level {_old}/ must not exist any more: it lives under system_files/")
+_sf = [p for p in (root / "system_files").rglob("*") if p.is_file()]
+if not _sf:
+    fail("system_files/ is empty")
+for _p in _sf:
+    _rel = _p.relative_to(root / "system_files")
+    if _rel.parts[0] not in ("usr", "etc"):
+        fail(f"system_files/{_rel}: the destination /{_rel} is not under /usr or /etc")
+print("ok system_files:", len(_sf), "files")
+
 # kargs.d drop-ins: real bootc format, `kargs = [..]`
-files = sorted((root / "kargs.d").glob("*.toml"))
+files = sorted((root / "system_files/usr/lib/bootc/kargs.d").glob("*.toml"))
 if not files:
-    fail("no kargs.d/*.toml")
+    fail("no system_files/usr/lib/bootc/kargs.d/*.toml")
 for f in files:
     try:
         d = tomllib.loads(f.read_text())
@@ -154,9 +167,9 @@ for f in files:
         print("ok kargs:", f.name, k)
 
 # sysctl.d drop-ins: `key = value` lines (comments and blanks allowed), no key twice within a file
-files = sorted((root / "sysctl.d").glob("*.conf"))
+files = sorted((root / "system_files/usr/lib/sysctl.d").glob("*.conf"))
 if not files:
-    fail("no sysctl.d/*.conf")
+    fail("no system_files/usr/lib/sysctl.d/*.conf")
 seen = {}
 for f in files:
     keys = []
@@ -179,7 +192,7 @@ for f in files:
         print("ok sysctl:", f.name, len(keys), "keys")
 
 # limits.d drop-ins: `<domain> <type> <item> <value>` lines
-for f in sorted((root / "limits.d").glob("*.conf")):
+for f in sorted((root / "system_files/etc/security/limits.d").glob("*.conf")):
     for n, line in enumerate(f.read_text().splitlines(), 1):
         line = line.strip()
         if line and not line.startswith("#") and not re.fullmatch(r"\S+\s+(soft|hard|-)\s+\w+\s+\S+", line):

@@ -11,14 +11,18 @@ is GNOME OS / BuildStream based, has no rpm or dnf, and may have no shell, so th
 ## Layout
 - `Containerfile`: stages `base` (Dakota), `binaries` (the octarine-bins pin `BINS_*`, by digest), `policy` (python:3-alpine builds the signature policy),
   `scx` (debian:stable-slim with bash: installs the schedulers and generates registry, drop-ins and polkit rule into `/out`), final Dakota stage with only `COPY`.
-- `kargs.d/`: bootc kernel-argument drop-ins (`20-amd.toml`: `iommu=pt`, `amdgpu.ppfeaturemask=0xfff7ffff`; `99-nox-test.toml`: canary `nox.layer_test=1`).
-- `sysctl.d/70-dakota-layers.conf` (BBR, tcp_mtu_probing, IPv6 temp addresses, overcommit 1, sysrq 1) and `limits.d/memlock.conf` (wheel, about 2 GiB).
-  Deliberately not set: `kernel.yama.ptrace_scope` (no Yama in Dakota's kernel), `fs.inotify.max_user_watches` (Dakota's is higher).
+- `system_files/`: everything that lands in the main image as a plain file, mirroring `/` (copied by ONE `COPY system_files/ /` in the Dakota stage, before the scx and policy copies):
+  `usr/lib/bootc/kargs.d/` (bootc kernel-argument drop-ins: `20-amd.toml`: `iommu=pt`, `amdgpu.ppfeaturemask=0xfff7ffff`; `99-nox-test.toml`: canary `nox.layer_test=1`),
+  `usr/lib/sysctl.d/70-dakota-layers.conf` (BBR, tcp_mtu_probing, IPv6 temp addresses, overcommit 1, sysrq 1), `etc/security/limits.d/memlock.conf` (wheel, about 2 GiB) and
+  `etc/containers/registries.d/redcodeworks-dakota-layers.yaml` (sigstore attachments for `ghcr.io/redcodeworks`). Deliberately not set: `kernel.yama.ptrace_scope` (no Yama in Dakota's kernel),
+  `fs.inotify.max_user_watches` (Dakota's is higher). `build.yml` checks that EVERY file under `system_files/` is in the built image at its mirrored path, byte for byte.
+  **To add a karg, sysctl or limits file:** drop it into the matching directory of `system_files/` (no Containerfile change); `tests/check.py` validates the formats and that every file lands under `/usr` or `/etc`.
+  Not in `system_files/`: `cosign.pub` (own COPY to `/etc/pki/containers/redcodeworks-dakota-layers.pub`) and `policy.json` (built by the `policy` stage, copied last).
 - `scx/`: `scx@.service`, `libexec/scx-*` helpers (installed to `/usr/libexec/dakota-layers/`), the preset (disable) and the polkit rule template; ported from octarine-os.
   Image paths: `/usr/bin/scx_*`, `/usr/share/dakota-layers/{schedulers.tsv,schedulers.d}`, `/usr/share/polkit-1/rules.d/50-dakota-layers-scx.rules`,
   `/usr/share/licenses/dakota-layers-scx/`; state later in `/var/lib/dakota-layers`, `/run/dakota-layers`.
 - `scripts/`: `add-policy-rule.py` (adds the `sigstoreSigned` rule for this repo's own registry path to Dakota's `policy.json`), `install-scx.sh`, `gen-schedulers.sh`.
-- `registries.d/`: sigstore attachments for `ghcr.io/redcodeworks`. `cosign.pub`: public key of the main image. `keys/octarine-bins.pub`: octarine-bins' public key.
+- `cosign.pub`: public key of the main image. `keys/octarine-bins.pub`: octarine-bins' public key.
 - `bins/`: the dakota-bins build (see below). `builder/Containerfile`: the dakota-builder image (below). `tests/check.py` (fast checks, `python3 -I tests/check.py`), `tests/check_scx_tree.py` (checks of a tree of scx files,
   constant `DAKOTA_GLIBC_MAX = (2, 44)`), `tests/fixtures/`.
 

@@ -29,12 +29,9 @@ RUN --mount=type=bind,from=binaries,target=/binaries \
 
 FROM base
 ARG GIT_SHA=unknown
-COPY kargs.d/ /usr/lib/bootc/kargs.d/
-COPY sysctl.d/ /usr/lib/sysctl.d/
-COPY limits.d/ /etc/security/limits.d/
+COPY system_files/ /
 COPY --from=scx /out/ /
 COPY cosign.pub /etc/pki/containers/redcodeworks-dakota-layers.pub
-COPY registries.d/redcodeworks-dakota-layers.yaml /etc/containers/registries.d/redcodeworks-dakota-layers.yaml
 COPY --from=policy /out/policy.json /etc/containers/policy.json
 LABEL org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers" \
       org.opencontainers.image.description="Kevin's local layer on Bluefin Dakota" \

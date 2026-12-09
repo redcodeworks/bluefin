@@ -109,6 +109,14 @@ jobs:
           mkdir /tmp/check
           podman cp "${c}:/usr/lib/bootc/kargs.d/99-nox-test.toml" /tmp/check/
           podman cp "${c}:/etc/containers/policy.json" /tmp/check/
+          # every file of system_files/ must be in the image at its mirrored path, byte for byte
+          while IFS= read -r f; do
+            rel=${f#system_files/}
+            mkdir -p "/tmp/sf/$(dirname "${rel}")"
+            podman cp "${c}:/${rel}" "/tmp/sf/${rel}" || { echo "::error::/${rel} is missing in the image"; exit 1; }
+            cmp "${f}" "/tmp/sf/${rel}" || { echo "::error::/${rel} differs from ${f}"; exit 1; }
+            echo "ok /${rel}"
+          done < <(find system_files -type f | sort)
           podman rm "${c}" > /dev/null
           python3 -I -c "import json,sys; d=json.load(open('/tmp/check/policy.json')); r=d['transports']['docker'][sys.argv[1]]; assert r[0]['type']=='sigstoreSigned', r; print('policy rule:', r)" "${IMAGE}"
           # own revision label equals this commit; the inherited upstream version label is kept
