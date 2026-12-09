@@ -3,15 +3,12 @@ name: Dakota binaries image
 # plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
 #   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, checks it, pushes on testing. sign: signs the digest, then moves
 #   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
-# The workflow runs only when files of bins/ or this file change (pull_request and push; a dispatch is unfiltered). Pull request: builds and checks the image, pushes and signs nothing.
+# No builds on dev branches (Kevin, 2026-12-09): no pull_request trigger; the build runs on `testing`. The workflow runs only when files of bins/ or this file change (push; a dispatch is unfiltered).
 # testing push: builds only when the inputs changed (the inputs tag `inputs-<hash>` of the bins/ tree and this workflow does not point at the signed `testing`
 #   image); pushes `<date>-<sha>` and `inputs-<hash>`, then the sign job signs the digest and only then moves `testing`.
 # main push: retags the signed `testing` image to `latest` (no rebuild; fails unless testing verifies with bins/dakota-bins.pub).
 # Manual dispatch: always builds (on testing it also publishes and signs, on main it promotes, on another ref it only validates).
 on:
-  pull_request:
-    branches: [testing]
-    paths: ['bins/**', '.github/workflows/bins.yml']
   push:
     branches: [testing, main]
     paths: ['bins/**', '.github/workflows/bins.yml']
@@ -48,7 +45,6 @@ jobs:
         with:
           cosign-release: 'v3.1.5'
       - name: Login to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -147,7 +143,6 @@ jobs:
           pattern: component-*
           path: /tmp/artifacts
       - name: Login to GHCR
-        if: github.event_name != 'pull_request'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -194,7 +189,7 @@ jobs:
         run: podman build --timestamp 0 -f bins/Containerfile.image -t "${IMAGE}:build" bins
       - name: Push
         id: push
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/testing'
+        if: github.ref == 'refs/heads/testing'
         run: |
           set -euo pipefail
           day=$(date -u +%Y%m%d)
