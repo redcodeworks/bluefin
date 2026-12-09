@@ -1,51 +1,59 @@
 # dakota-layers
 
-Kevin's local layer on top of Bluefin Dakota (`ghcr.io/projectbluefin/dakota`): a derived bootc image that only adds files
-(kernel arguments in `/usr/lib/bootc/kargs.d`, `/etc` defaults, scripts), no packages (Dakota has no rpm/dnf).
-Built by GitHub Actions: changes go through the `testing` branch (fast checks on pull requests, an image tagged `testing`
-there) and a pull request from `testing` into `main` publishes the same, already signed image as `latest` plus a date tag
-(`ghcr.io/redcodeworks/dakota-layers`); a daily 10:05 UTC rebuild picks up new Dakota builds. The repo and the package are public.
+My local layer on top of [Bluefin Dakota](https://github.com/projectbluefin/dakota): a derived bootc image that adds a few settings and
+programs to the stock Dakota image and leaves everything else as it is. I use it to keep my own machine's tweaks in one place that
+updates together with Dakota.
 
-## sched_ext schedulers (off by default)
+## Requirements
 
-The image carries the `scx_*` schedulers from [octarine-bins](https://github.com/redcodeworks/octarine-bins) (GPL-2.0; license texts
-in `/usr/share/licenses/dakota-layers-scx`) and a `scx@<name>.service` template unit, but enables and starts nothing. To try one by hand
-(members of `wheel` need no password for `start` and `stop`): `systemctl start scx@rusty.service`, `cat /sys/kernel/sched_ext/root/ops`,
-`systemctl stop scx@rusty.service` to go back to the kernel's default scheduler. Whether the schedulers load on Dakota's kernel is not
-verified yet.
+- A machine that already runs Bluefin Dakota, with `bootc` (Dakota ships it).
+- An x86-64 PC. The kernel arguments are written for AMD machines.
 
-## Which revision am I running?
+## Install and usage
 
-The image carries its own label with the full commit SHA of this repo it was built from; the upstream Dakota labels
-(`org.opencontainers.image.version`, `...revision`) stay as Dakota set them:
+```
+sudo bootc switch ghcr.io/redcodeworks/dakota-layers:latest
+systemctl reboot
+```
+
+To go back, pick the previous entry in the boot menu, or run `sudo bootc rollback` and reboot. To follow stock Dakota again:
+`sudo bootc switch ghcr.io/projectbluefin/dakota:stable`.
+
+What you get on top of Dakota:
+
+- Kernel arguments for AMD machines (`iommu=pt`, and the amdgpu overdrive bit for tools such as LACT).
+- A few sysctl defaults: BBR congestion control, MTU probing, IPv6 privacy addresses, memory overcommit and Magic SysRq on.
+- A larger locked-memory limit for members of the `wheel` group (games and emulators).
+- The sched_ext CPU schedulers (`scx_*`), installed but off. Try one with `sudo systemctl start scx@rusty.service` (any name in
+  `/usr/share/dakota-layers/schedulers.tsv`, without the `scx_` prefix), look at `cat /sys/kernel/sched_ext/root/ops`, and go back
+  with `sudo systemctl stop scx@rusty.service`.
+
+Which revision of this repository you run:
 
 ```
 skopeo inspect docker://ghcr.io/redcodeworks/dakota-layers:latest | grep -E 'dakota-layers.revision|image.version'
 ```
 
-## Signing
+To check the image's signature before switching: `cosign verify --key cosign.pub ghcr.io/redcodeworks/dakota-layers:latest`
+(`cosign.pub` is in this repository).
 
-`cosign.pub` is the public key; the private key is the `SIGNING_SECRET` secret of the `signing` environment (limited to `main`),
-and `cosign.key` is git-ignored and never committed. The image carries a `sigstoreSigned` rule for its own repository in
-`/etc/containers/policy.json` (built by `scripts/add-policy-rule.py` from Dakota's own policy), so after booting it,
-`bootc upgrade` verifies signatures. The first switch happens on a machine without that rule and is unverified:
-check first with `cosign verify --key cosign.pub ghcr.io/redcodeworks/dakota-layers:latest`.
+## Contributing
 
-## Test 1: does a derived image honour kargs.d on Dakota's composefs backend?
+This is a personal project. Issues and pull requests are welcome, but they may sit unanswered.
 
-After the first build on `main` (and after making the GHCR package public in the package settings):
+## License
 
-```
-sudo bootc switch ghcr.io/redcodeworks/dakota-layers:latest
-sudo bootc status                     # a staged deployment should appear
-systemctl reboot
-grep nox.layer_test /proc/cmdline     # expect nox.layer_test=1
-# then, to enforce signatures from now on:
-sudo bootc switch --enforce-container-sigpolicy ghcr.io/redcodeworks/dakota-layers:latest
-```
+Apache-2.0 for the files of this repository (see `LICENSE`). The programs the image ships keep their own licenses (the schedulers are
+GPL-2.0, extest is MIT); the license texts are inside the image under `/usr/share/licenses`.
 
-Back out: pick the previous entry in the boot menu, or `sudo bootc rollback` and reboot; then
-`sudo bootc switch ghcr.io/projectbluefin/dakota:stable` to follow upstream again.
+## Credits
 
-The karg `nox.layer_test=1` is unknown to the kernel on purpose: it is harmless and shows in `/proc/cmdline`.
-File format per bootc docs and the image's own files: `kargs = [...]` (not `[kargs] append`).
+- [Bluefin Dakota](https://github.com/projectbluefin/dakota) by the Bluefin project, built on GNOME OS and freedesktop-sdk.
+- [Universal Blue's image-template](https://github.com/ublue-os/image-template) for the build and signing approach.
+- [scx](https://github.com/sched-ext/scx) by the sched-ext authors, [extest](https://github.com/Supreeeme/extest) by Supreeeme and
+  contributors, and my own [octarine-bins](https://github.com/redcodeworks/octarine-bins), where the scheduler builds started.
+
+## Disclaimer
+
+This is a personal project, written with Claude's help, so please excuse the slop. I have only tested it on my own setup and will not
+maintain it beyond my own needs. If you find something valuable here, please fork it.

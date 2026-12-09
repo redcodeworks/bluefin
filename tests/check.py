@@ -34,6 +34,81 @@ if "!cancelled()" not in _cond or "needs.build.result" not in _cond:
 else:
     print("ok sign condition:", _cond)
 
+# bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
+_bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
+for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.result"), ("sign", "needs.assemble.result")):
+    _c = str(_bins[_job].get("if", ""))
+    if "!cancelled()" not in _c or _need not in _c:
+        fail(f"bins.yml: job {_job} needs `!cancelled()` and `{_need}` in its `if`, got {_c!r}")
+    else:
+        print(f"ok bins.yml {_job} condition")
+if str(_bins["bins"].get("if", "")).strip() != "always()":
+    fail("bins.yml: the aggregate job `bins` must run with `if: always()`")
+
+# path filters (Kevin, 2026-12-09): the image workflows run only for their own directory; build.yml and test.yml must never be filtered
+for _wf, _paths in (("bins.yml", ["bins/**", ".github/workflows/bins.yml"]),
+                    ("builder.yml", ["builder/**", "bins/toolchain-packages.txt", ".github/workflows/builder.yml"])):
+    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    _on = _on.get("on", _on.get(True))
+    for _ev in ("pull_request", "push"):
+        if sorted(_on[_ev].get("paths", [])) != sorted(_paths):
+            fail(f"{_wf}: {_ev} paths must be {_paths}, got {_on[_ev].get('paths')}")
+    if "workflow_dispatch" not in _on:
+        fail(f"{_wf}: workflow_dispatch is missing")
+for _wf in ("build.yml", "test.yml"):
+    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    _on = _on.get("on", _on.get(True))
+    for _ev, _cfg in _on.items():
+        if isinstance(_cfg, dict) and ("paths" in _cfg or "paths-ignore" in _cfg):
+            fail(f"{_wf}: {_ev} must have no paths or paths-ignore filter (it must run on every push or pull request)")
+print("ok path filters")
+
+# builder.yml: the sign job sits behind build
+_bb = yaml.safe_load((root / ".github/workflows/builder.yml").read_text())["jobs"]
+_c = str(_bb["sign"].get("if", ""))
+if "!cancelled()" not in _c or "needs.build.result" not in _c:
+    fail(f"builder.yml: the sign job needs `!cancelled()` and `needs.build.result` in its `if`, got {_c!r}")
+else:
+    print("ok builder.yml sign condition")
+if not (root / "builder/Containerfile").is_file():
+    fail("builder/Containerfile is missing")
+
+# bins/: the builder is pinned by digest, every component of components.tsv has a stage and a directory, scripts parse
+_benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
+if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _benv.get("BUILDER", "")):
+    fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
+if not re.fullmatch(r"\d+\.\d+", _benv.get("MAX_GLIBC", "")):
+    fail("bins/builder.env: MAX_GLIBC missing")
+_bcf = (root / "bins/Containerfile").read_text()
+_comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
+if not _comps:
+    fail("bins/components.tsv lists no component")
+for _c in _comps:
+    if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
+        fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
+for _f in sorted((root / "bins").rglob("*.sh")):
+    _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_f.relative_to(root)}: {_r.stderr.strip()}")
+if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
+    fail("bins/dakota-bins.pub is not a public key")
+if not re.fullmatch(r"docker\.io/library/ubuntu:26\.04@sha256:[0-9a-f]{64}", dict(l.split("=", 1) for l in (root / "builder/base.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l)).get("BUILDER_BASE", "")):
+    fail("builder/base.env: BUILDER_BASE must be docker.io/library/ubuntu:26.04 pinned by index digest")
+if "apt-get" in _bcf:
+    fail("bins/Containerfile: the toolchain stage must not install packages (they are baked into dakota-builder)")
+for _wf in ("bins.yml", "test.yml"):
+    if "cosign verify --key bins/dakota-bins.pub" not in (root / ".github/workflows" / _wf).read_text() or "dakota-builder@" not in (root / ".github/workflows" / _wf).read_text():
+        fail(f"{_wf}: the BUILDER digest must be verified with bins/dakota-bins.pub")
+_pk = [l.strip() for l in (root / "bins/toolchain-packages.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
+for _need in ("clang-22", "libbpf-dev", "rustc", "cargo"):
+    if _need not in _pk:
+        fail(f"bins/toolchain-packages.txt lacks {_need}")
+if "BPF_CLANG=clang-22" not in _bcf or "check-bpf-clang.sh" not in _bcf:
+    fail("bins/Containerfile: the scx stage must set BPF_CLANG=clang-22 and run check-bpf-clang.sh")
+if re.search(r"flatpak|LLVM_URL", _bcf):
+    fail("bins/Containerfile: no flatpak or LLVM tarball any more (Ubuntu builder)")
+print("ok bins:", _comps)
+
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
     try:
@@ -60,10 +135,23 @@ with tempfile.TemporaryDirectory() as tmp:
     else:
         print("ok policy rule:", rule)
 
+# system_files/ mirrors / of the image: no old top-level directories, every file lands under /usr or /etc
+for _old in ("kargs.d", "sysctl.d", "limits.d", "registries.d"):
+    if (root / _old).exists():
+        fail(f"top-level {_old}/ must not exist any more: it lives under system_files/")
+_sf = [p for p in (root / "system_files").rglob("*") if p.is_file()]
+if not _sf:
+    fail("system_files/ is empty")
+for _p in _sf:
+    _rel = _p.relative_to(root / "system_files")
+    if _rel.parts[0] not in ("usr", "etc"):
+        fail(f"system_files/{_rel}: the destination /{_rel} is not under /usr or /etc")
+print("ok system_files:", len(_sf), "files")
+
 # kargs.d drop-ins: real bootc format, `kargs = [..]`
-files = sorted((root / "kargs.d").glob("*.toml"))
+files = sorted((root / "system_files/usr/lib/bootc/kargs.d").glob("*.toml"))
 if not files:
-    fail("no kargs.d/*.toml")
+    fail("no system_files/usr/lib/bootc/kargs.d/*.toml")
 for f in files:
     try:
         d = tomllib.loads(f.read_text())
@@ -79,9 +167,9 @@ for f in files:
         print("ok kargs:", f.name, k)
 
 # sysctl.d drop-ins: `key = value` lines (comments and blanks allowed), no key twice within a file
-files = sorted((root / "sysctl.d").glob("*.conf"))
+files = sorted((root / "system_files/usr/lib/sysctl.d").glob("*.conf"))
 if not files:
-    fail("no sysctl.d/*.conf")
+    fail("no system_files/usr/lib/sysctl.d/*.conf")
 seen = {}
 for f in files:
     keys = []
@@ -104,7 +192,7 @@ for f in files:
         print("ok sysctl:", f.name, len(keys), "keys")
 
 # limits.d drop-ins: `<domain> <type> <item> <value>` lines
-for f in sorted((root / "limits.d").glob("*.conf")):
+for f in sorted((root / "system_files/etc/security/limits.d").glob("*.conf")):
     for n, line in enumerate(f.read_text().splitlines(), 1):
         line = line.strip()
         if line and not line.startswith("#") and not re.fullmatch(r"\S+\s+(soft|hard|-)\s+\w+\s+\S+", line):
