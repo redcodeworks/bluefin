@@ -165,7 +165,18 @@ distrobox enter -n "${box}" -- sh -c "${inner}" &
 child=$!
 # the run file: wrapper pid and the child pid, for steamos-exit; removed again on exit when it is still ours
 printf 'wrapper=%s\nchild=%s\n' "$$" "${child}" >"${runfile}" 2>/dev/null || log "could not write ${runfile}: steamos-exit will not find this session"
-cleanup() { if [[ "$(sed -n 's/^wrapper=//p' "${runfile}" 2>/dev/null)" == "$$" ]]; then rm -f -- "${runfile}"; fi; }
+# This script is not a systemd unit, so nothing stops graphical-session.target when the session ends; if it is still active, portals that Steam activated keep it
+# alive and the next GNOME login can find an active graphical session (Dakota's own gaming session does the same stop in ExecStopPost). Defensive: a no-op when inactive.
+stop_graphical_target() {
+	if [[ "$(systemctl --user is-active graphical-session.target 2>/dev/null)" == active ]]; then
+		log "graphical-session.target is still active: stopping it (and graphical-session-pre.target), so the next login starts clean"
+		systemctl --user --no-block stop graphical-session.target graphical-session-pre.target || log "could not stop graphical-session.target"
+	fi
+}
+cleanup() {
+	if [[ "$(sed -n 's/^wrapper=//p' "${runfile}" 2>/dev/null)" == "$$" ]]; then rm -f -- "${runfile}"; fi
+	stop_graphical_target
+}
 trap cleanup EXIT
 # a signal to this script is passed on to the child (steamos-exit's SIGTERM)
 trap 'kill -TERM "${child}" 2> /dev/null' TERM INT HUP

@@ -29,6 +29,11 @@ exit "${STUB_GAMESCOPE_RC:-0}"
 S
 cat > "${T}/bin/systemctl" <<'S'
 #!/bin/bash
+if [ "$1" = --user ]; then
+    echo "$*" >> "${T}/user.calls"
+    case "$2 $3" in "is-active graphical-session.target") echo "${STUB_GS:-inactive}"; [ "${STUB_GS:-inactive}" = active ]; exit $? ;; esac
+    exit 0
+fi
 echo "$*" >> "${T}/systemctl.calls"
 [ "$#" -le 2 ] || exit 4
 verb=$1; unit=${2:-}; name=${unit#scx@}; name=${name%.service}
@@ -56,7 +61,7 @@ E=(env -i PATH="${T}/bin:/usr/bin:/bin" HOME="${T}/home" XDG_RUNTIME_DIR="${T}/x
     DAKOTA_STEAMOS_WAIT=1 DAKOTA_STEAMOS_PROC="${T}/proc"
     DAKOTA_SCX_REGISTRY="${T}/reg" DAKOTA_SCX_SYSFS="${T}/sys" DAKOTA_SCX_STATE="${T}/st" DAKOTA_SCX_RUN_DIR="${T}/run" DAKOTA_SCX_ACTIVE_WAIT=2 DAKOTA_SCX_USER_CONF="${T}/none.conf")
 die() { echo "FAIL: $*" >&2; exit 1; }
-reset() { rm -f "${T}/box.calls" "${T}/box.precheck" "${T}/box.shutdown" "${T}/logger.calls" "${T}/systemctl.calls" "${T}/kill.calls" "${T}/ops-during" "${T}/xdg/"* "${T}/userenv/"* "${T}/enabled/"* "${T}/alive"
+reset() { rm -f "${T}/box.calls" "${T}/box.precheck" "${T}/box.shutdown" "${T}/logger.calls" "${T}/systemctl.calls" "${T}/user.calls" "${T}/kill.calls" "${T}/ops-during" "${T}/xdg/"* "${T}/userenv/"* "${T}/enabled/"* "${T}/alive"
     : > "${T}/sys/root/ops"; rm -f "${T}/run/"*; rm -rf "${T}/drm/"* "${T}/home/.local"; }
 session() { "${E[@]}" "$@" "${lib}/steamos-session" 2> "${T}/session.err"; }
 prep='{ [ ! -x /usr/local/bin/steambox-x11-fix ] || sudo -n /usr/local/bin/steambox-x11-fix; }; sudo -n hostname "$(cat /run/host/etc/hostname)" 2>/dev/null || true; '
@@ -117,6 +122,16 @@ session || die "the wrapper failed with an unknown scheduler"
 grep -q "ignoring GAMESCOPE_SESSION_SCHED='bogus'" "${T}/logger.calls" || die "an unknown scheduler was not logged"
 [ ! -e "${T}/systemctl.calls" ] || die "an unknown scheduler must not reach systemctl"
 echo "ok session: scheduler on and restored (boot none and boot rusty), unknown name ignored"
+
+# 5b. the graphical session target: stopped once (both targets, --no-block) when still active at the end, untouched when inactive
+reset
+session STUB_GS=active || die "the wrapper failed with an active graphical-session.target"
+[ "$(grep -c ' stop ' "${T}/user.calls")" -eq 1 ] && grep -qx -- '--user --no-block stop graphical-session.target graphical-session-pre.target' "${T}/user.calls" || die "expected exactly one stop of both targets with --no-block: $(cat "${T}/user.calls")"
+grep -q "graphical-session.target is still active" "${T}/logger.calls" || die "the stop was not logged"
+reset
+session || die "the wrapper failed with an inactive graphical-session.target"
+if grep -q ' stop ' "${T}/user.calls" 2>/dev/null; then die "an inactive graphical-session.target must not be stopped: $(cat "${T}/user.calls")"; fi
+echo "ok session: graphical-session.target stopped once when active, not touched when inactive"
 
 # 6. steamos-exit
 runfile=${T}/xdg/dakota-steamos-session.run
