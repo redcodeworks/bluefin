@@ -318,7 +318,7 @@ xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml")
 
 # ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our five recipes, none colliding with Dakota's, scripts parse, no /home paths
 _just = root / "system_files/usr/share/ublue-os/just/60-custom.just"
-_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup"}
+_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup", "scheduler"}
 _dakota = {"benchmark", "bios", "bios-info", "bluefin-apps", "bluefin-cli", "changelogs", "check-anticheat", "clean-system", "confirm", "device-info", "devmode", "dx-group",
            "enroll-secure-boot-key", "file-issue", "flutter", "kargs", "manage-virtualization", "mount-drive", "rebase-helper", "report", "reseal-tpm-unlock",
            "secure-boot-status", "setup-virtualization", "update", "verify"}
@@ -334,8 +334,8 @@ elif set(_rj.stdout.split()) != _ours or len(_rj.stdout.split()) != len(_ours):
 else:
     print("ok just --summary:", _rj.stdout.strip())
 _sh = sorted((root / "system_files/usr/share/dakota-layers/lib").glob("*.sh"))
-if len(_sh) != 6:
-    fail(f"expected 6 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
+if len(_sh) != 7:
+    fail(f"expected 7 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
 for _f in _sh:
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
@@ -396,16 +396,46 @@ if re.search(r"^RUN\b", _fin, re.M):
 import configparser
 _gi = configparser.ConfigParser(interpolation=None, strict=False)
 _gi.read(root / "system_files/etc/gamemode.ini")
+_thr = _gi.get("general", "igpu_power_threshold", fallback=None)
+if _thr is not None and (float(_thr) < 10000):
+    fail(f"gamemode.ini igpu_power_threshold={_thr}: 1.8.2 rejects negative values (and falls back to 1), and only values >= 10000 switch the iGPU/RAPL probe off")
 _hooks = [_gi.get("custom", k, fallback="") for k in ("start", "end")]
-if _hooks != ["/usr/libexec/dakota-layers/gamemode-profile start", "/usr/libexec/dakota-layers/gamemode-profile end"]:
+_gts = _gi.get("custom", "script_timeout", fallback="")
+if _gts != "20":
+    fail(f"gamemode.ini script_timeout must be 20 (the scheduler switch needs it), got {_gts!r}")
+if _hooks != ["/usr/libexec/dakota-layers/gamemode-hook start", "/usr/libexec/dakota-layers/gamemode-hook end"]:
     fail(f"gamemode.ini [custom] start/end hooks wrong: {_hooks}")
-_gp = root / "system_files/usr/libexec/dakota-layers/gamemode-profile"
-if not _gp.stat().st_mode & 0o111:
-    fail("gamemode-profile must be executable")
-_r = subprocess.run(["sh", "-n", str(_gp)], capture_output=True, text=True)
+for _n in ("gamemode-profile", "gamemode-hook", "gamemode-lib.sh"):
+    _gp = root / "system_files/usr/libexec/dakota-layers" / _n
+    if not _gp.stat().st_mode & 0o111:
+        fail(f"{_n} must be executable")
+    _r = subprocess.run(["bash", "-n", str(_gp)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_n}: {_r.stderr.strip()}")
+_r = subprocess.run(["bash", str(root / "tests/scheduler-hooks.sh")], capture_output=True, text=True)
 if _r.returncode:
-    fail(f"sh -n gamemode-profile: {_r.stderr.strip()}")
+    fail(f"tests/scheduler-hooks.sh failed:\n{_r.stdout}{_r.stderr}")
+else:
+    print("ok scheduler hook behavior:", len([l for l in _r.stdout.splitlines() if l.startswith("ok ")]), "scenarios")
 print("ok gamemode install: copy, hooks, wrapper")
+
+# runner cleanup is only a fallback: the cleanup action runs only when the disk check says low, and the free space after the build is reported
+for _wf in ("bins.yml", "build.yml"):
+    _y = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    for _jn, _job in _y["jobs"].items():
+        _steps = _job.get("steps", [])
+        _idx = [i for i, st in enumerate(_steps) if str(st.get("uses", "")).startswith("ublue-os/remove-unwanted-software@")]
+        if not _idx:
+            continue
+        _i = _idx[0]
+        _d = [k for k, st in enumerate(_steps) if st.get("id") == "disk"]
+        if len(_idx) != 1 or str(_steps[_i].get("if", "")).strip() != "steps.disk.outputs.low == 'true'" or not _d or _d[0] >= _i or "low=" not in _steps[_d[0]].get("run", ""):
+            fail(f"{_wf} job {_jn}: the cleanup action must run only on `steps.disk.outputs.low == 'true'` after a disk check step (id disk)")
+        _post = [st for st in _steps[_i + 1:] if "GITHUB_STEP_SUMMARY" in st.get("run", "") and "::warning::" in st.get("run", "") and "df " in st.get("run", "")]
+        if not _post:
+            fail(f"{_wf} job {_jn}: no post-build step that reports the free space (summary and ::warning::)")
+        else:
+            print("ok conditional cleanup:", _wf, _jn)
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)

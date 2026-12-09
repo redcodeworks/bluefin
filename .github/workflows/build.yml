@@ -83,7 +83,17 @@ jobs:
       digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Maximize build space
+      # The runner has a 145 GB root disk with about 87 GB free before anything is removed (measured 2026-12-09), so the cleanup action (94 to 281 s)
+      # is only the FALLBACK: it runs when less than 60 GiB is free at the start. Same pattern as octarine-os.
+      - name: Check disk space
+        id: disk
+        run: |
+          free=$(df --output=avail -BG / | tail -n1 | tr -dc 0-9)
+          df -h /
+          echo "Free at the start: ${free} GiB"
+          echo "low=$([ "${free}" -lt 60 ] && echo true || echo false)" >> "${GITHUB_OUTPUT}"
+      - name: Maximize build space (fallback, only when the disk is low)
+        if: steps.disk.outputs.low == 'true'
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
       - name: Install Cosign (dakota-bins pin)
         uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
@@ -101,6 +111,12 @@ jobs:
           GIT_SHA: ${{ github.sha }}
         run: |
           podman build --pull=always --build-arg GIT_SHA="${GIT_SHA}" -t "${IMAGE}:build" .
+      - name: Disk after the build
+        run: |
+          free=$(df --output=avail -BG / | tail -n1 | tr -dc 0-9)
+          df -h /
+          echo "Free after the build: ${free} GiB" | tee -a "${GITHUB_STEP_SUMMARY}"
+          if [ "${free}" -lt 15 ]; then echo "::warning::Only ${free} GiB free after the build: the runner cleanup may be needed again (see Check disk space)"; fi
       - name: Login to GHCR
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testing'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
