@@ -45,6 +45,24 @@ for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.re
 if str(_bins["bins"].get("if", "")).strip() != "always()":
     fail("bins.yml: the aggregate job `bins` must run with `if: always()`")
 
+# path filters (Kevin, 2026-12-09): the image workflows run only for their own directory; build.yml and test.yml must never be filtered
+for _wf, _paths in (("bins.yml", ["bins/**", ".github/workflows/bins.yml"]),
+                    ("builder.yml", ["builder/**", "bins/toolchain-packages.txt", ".github/workflows/builder.yml"])):
+    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    _on = _on.get("on", _on.get(True))
+    for _ev in ("pull_request", "push"):
+        if sorted(_on[_ev].get("paths", [])) != sorted(_paths):
+            fail(f"{_wf}: {_ev} paths must be {_paths}, got {_on[_ev].get('paths')}")
+    if "workflow_dispatch" not in _on:
+        fail(f"{_wf}: workflow_dispatch is missing")
+for _wf in ("build.yml", "test.yml"):
+    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    _on = _on.get("on", _on.get(True))
+    for _ev, _cfg in _on.items():
+        if isinstance(_cfg, dict) and ("paths" in _cfg or "paths-ignore" in _cfg):
+            fail(f"{_wf}: {_ev} must have no paths or paths-ignore filter (it must run on every push or pull request)")
+print("ok path filters")
+
 # builder.yml: the sign job sits behind build
 _bb = yaml.safe_load((root / ".github/workflows/builder.yml").read_text())["jobs"]
 _c = str(_bb["sign"].get("if", ""))
@@ -57,8 +75,8 @@ if not (root / "builder/Containerfile").is_file():
 
 # bins/: the builder is pinned by digest, every component of components.tsv has a stage and a directory, scripts parse
 _benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
-if not re.search(r"@sha256:[0-9a-f]{64}$", _benv.get("BUILDER", "")):
-    fail("bins/builder.env: BUILDER must be pinned by digest")
+if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _benv.get("BUILDER", "")):
+    fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
 if not re.fullmatch(r"\d+\.\d+", _benv.get("MAX_GLIBC", "")):
     fail("bins/builder.env: MAX_GLIBC missing")
 _bcf = (root / "bins/Containerfile").read_text()
@@ -74,8 +92,13 @@ for _f in sorted((root / "bins").rglob("*.sh")):
         fail(f"bash -n {_f.relative_to(root)}: {_r.stderr.strip()}")
 if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
     fail("bins/dakota-bins.pub is not a public key")
-if not _benv.get("BUILDER", "").startswith("docker.io/library/ubuntu:26.04@sha256:"):
-    fail("bins/builder.env: BUILDER must be docker.io/library/ubuntu:26.04 pinned by digest")
+if not re.fullmatch(r"docker\.io/library/ubuntu:26\.04@sha256:[0-9a-f]{64}", dict(l.split("=", 1) for l in (root / "builder/base.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l)).get("BUILDER_BASE", "")):
+    fail("builder/base.env: BUILDER_BASE must be docker.io/library/ubuntu:26.04 pinned by index digest")
+if "apt-get" in _bcf:
+    fail("bins/Containerfile: the toolchain stage must not install packages (they are baked into dakota-builder)")
+for _wf in ("bins.yml", "test.yml"):
+    if "cosign verify --key bins/dakota-bins.pub" not in (root / ".github/workflows" / _wf).read_text() or "dakota-builder@" not in (root / ".github/workflows" / _wf).read_text():
+        fail(f"{_wf}: the BUILDER digest must be verified with bins/dakota-bins.pub")
 _pk = [l.strip() for l in (root / "bins/toolchain-packages.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 for _need in ("clang-22", "libbpf-dev", "rustc", "cargo"):
     if _need not in _pk:
