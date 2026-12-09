@@ -1,5 +1,5 @@
 name: Dakota binaries image
-# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx and extest, built with the freedesktop SDK), a files-only image the main image will consume by digest.
+# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx and extest, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
 # plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
 #   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, checks it, pushes on testing. sign: signs the digest, then moves
 #   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
@@ -99,9 +99,7 @@ jobs:
           # builder.env is KEY=VALUE lines, parsed here and never sourced
           builder=$(sed -n 's/^BUILDER=//p' bins/builder.env)
           [[ "${builder}" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
-          llvm_url=$(sed -n 's/^LLVM_URL=//p' bins/builder.env)
-          llvm_sha=$(sed -n 's/^LLVM_SHA256=//p' bins/builder.env)
-          podman build --timestamp 0 --target "${COMPONENT}" --build-arg BUILDER="${builder}" --build-arg LLVM_URL="${llvm_url}" --build-arg LLVM_SHA256="${llvm_sha}" -f bins/Containerfile -t "component-${COMPONENT}" bins
+          podman build --timestamp 0 --target "${COMPONENT}" --build-arg BUILDER="${builder}" -f bins/Containerfile -t "component-${COMPONENT}" bins
           c=$(podman create --entrypoint '["/nonexistent"]' "component-${COMPONENT}")
           mkdir -p "/tmp/tree/${COMPONENT}"
           podman cp "${c}:/out/." "/tmp/tree/${COMPONENT}"
@@ -172,6 +170,17 @@ jobs:
           BINARIES_ROOT=bins/out SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/install-scx.sh
           SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/gen-schedulers.sh
           python3 -I tests/check_scx_tree.py /tmp/bins-install
+      - name: Check the binaries against Dakota's real runtime (ldd and a --version smoke test in dakota:stable)
+        run: |
+          set -euo pipefail
+          # built on Ubuntu glibc 2.43, run on Dakota: every shared library must exist there. A BPF load is not possible in a container: not tried.
+          podman pull ghcr.io/projectbluefin/dakota:stable
+          files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* | tr '\n' ' ')"
+          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f; done")
+          echo "${out}"
+          if grep -q 'not found' <<<"${out}"; then echo "::error::a binary needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
+          first=$(cd bins/out && ls scx/bin/scx_* | head -1)
+          podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable "/t/${first}" --version
       - name: Build the files-only image
         run: podman build --timestamp 0 -f bins/Containerfile.image -t "${IMAGE}:build" bins
       - name: Push

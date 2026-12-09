@@ -1,15 +1,15 @@
 name: Dakota builder image
-# Builds ghcr.io/redcodeworks/dakota-builder (builder/): the pinned freedesktop SDK plus its extensions, installed once.
+# Builds ghcr.io/redcodeworks/dakota-builder (builder/): Ubuntu 26.04 (digest-pinned) with the apt toolchain of bins/toolchain-packages.txt baked in.
 # Pull request (paths below): builds only, no push, no signing.
 # testing push (same paths): pushes `<date>-<sha>`, then `sign` signs the digest with BINS_SIGNING_SECRET and only then moves `testing`.
 # Manual dispatch: always builds; on testing it also publishes and signs, on another ref it only validates. No schedule.
 on:
   pull_request:
     branches: [testing]
-    paths: ['builder/**', 'bins/builder.env', '.github/workflows/builder.yml']
+    paths: ['builder/**', 'bins/builder.env', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
   push:
     branches: [testing]
-    paths: ['builder/**', 'bins/builder.env', '.github/workflows/builder.yml']
+    paths: ['builder/**', 'bins/builder.env', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
   workflow_dispatch:
 
 env:
@@ -50,22 +50,25 @@ jobs:
           base=$(sed -n 's/^BUILDER=//p' bins/builder.env)
           [[ "${base}" =~ @(sha256:[0-9a-f]{64})$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
           digest=${BASH_REMATCH[1]}
-          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" -f builder/Containerfile -t "${IMAGE}:build" builder
+          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" -f builder/Containerfile -t "${IMAGE}:build" bins
           c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")
           mkdir /tmp/ext
-          podman cp "${c}:/usr/share/dakota-builder/extensions.txt" /tmp/ext/
+          podman cp "${c}:/usr/share/dakota-builder/packages.txt" /tmp/ext/
           podman rm "${c}" > /dev/null
-          cat /tmp/ext/extensions.txt
-          # the extension list as a label: a metadata-only second build on the cached layers
-          list=$(grep -v '^#' /tmp/ext/extensions.txt | tr '\t\n' ' ;' | sed 's/;$//')
-          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" --label "io.redcodeworks.dakota-builder.extensions=${list}" -f builder/Containerfile -t "${IMAGE}:build" builder
+          grep '^#' /tmp/ext/packages.txt
+          # the label: the tool versions and the versions of the packages named in toolchain-packages.txt (a metadata-only second build on the cached layers)
+          list=$(grep '^# \(rustc\|cargo\|clang-22\|bpftool\)' /tmp/ext/packages.txt | tr '\n' ';')
+          for p in $(grep -vE '^[[:space:]]*(#|$)' bins/toolchain-packages.txt); do list+=$(awk -F'\t' -v p="${p}" '$1 == p { printf "%s=%s;", $1, $2 }' /tmp/ext/packages.txt); done
+          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" --label "io.redcodeworks.dakota-builder.packages=${list}" -f builder/Containerfile -t "${IMAGE}:build" bins
       - name: Check the toolchain runs in the built image
         run: |
           set -euo pipefail
-          for cmd in "cargo --version" "rustc --version" "clang --version" "clang --print-targets" "ldd --version"; do
+          for cmd in "rustc --version" "cargo --version" "clang-22 --version" "clang-22 --print-targets" "bpftool --version" "ldd --version"; do
             echo "+ ${cmd}"
             podman run --rm --entrypoint '["/bin/sh","-c"]' "${IMAGE}:build" "${cmd} | head -20"
           done
+          # the BPF backend must be there
+          podman run --rm --entrypoint '["/bin/sh","-c"]' "${IMAGE}:build" "clang-22 --print-targets | grep -qiE '^[[:space:]]+bpf\\b'"
       - name: Push
         id: push
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/testing'

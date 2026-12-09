@@ -1,25 +1,23 @@
-# The dakota-builder image: the digest-pinned freedesktop SDK 26.08 base (BUILDER in bins/builder.env) plus the SDK extensions the component builds need,
-# installed ONCE here and published and signed (.github/workflows/builder.yml), so the matrix builds can pull one pinned image instead of resolving the
-# floating `//26.08` extension refs in every job. The exact installed refs with their FULL ostree commits (`flatpak info --show-commit`, one `ref<TAB>commit` line each) are in /usr/share/dakota-builder/extensions.txt.
-# `flatpak run` cannot be used in a build (bwrap is refused: no user namespaces), so the extensions are installed with `flatpak install` (needs no bwrap) and
-# their files are put where the toolchain looks for them.
+# The dakota-builder image: the digest-pinned Ubuntu 26.04 base (BUILDER in bins/builder.env) plus the apt toolchain of bins/toolchain-packages.txt, installed ONCE here
+# and published and signed (.github/workflows/builder.yml). The same package list and base as the `toolchain` stage of bins/Containerfile (the matrix builds still use
+# that stage; switching them to this image by digest is a later layer). apt is not hermetic: the exact installed versions are recorded in
+# /usr/share/dakota-builder/packages.txt (dpkg-query lines plus the rustc, cargo, clang-22 and bpftool versions). Build context: bins/.
 ARG BUILDER_BASE
 FROM ${BUILDER_BASE}
 ARG BASE_DIGEST=unknown
-RUN flatpak install -y --noninteractive flathub \
-        org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm23//26.08 \
-    && rt=/var/lib/flatpak/runtime \
-    && mkdir -p /usr/lib/sdk /usr/share/dakota-builder \
-    && ln -s ${rt}/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08/active/files /usr/lib/sdk/rust-stable \
-    && ln -s ${rt}/org.freedesktop.Sdk.Extension.llvm23/x86_64/26.08/active/files /usr/lib/sdk/llvm23 \
+ENV DEBIAN_FRONTEND=noninteractive
+COPY toolchain-packages.txt /toolchain-packages.txt
+RUN apt-get update \
+    && grep -vE '^[[:space:]]*(#|$)' /toolchain-packages.txt | xargs apt-get install -y --no-install-recommends \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/share/dakota-builder \
     && { echo "# base ${BASE_DIGEST}"; \
-         echo "# flatpak $(flatpak --version); list columns: $(flatpak list --columns=help | tr '\n' ' ')"; \
-         for ref in $(flatpak list --runtime --columns=ref); do printf '%s\t%s\n' "${ref}" "$(flatpak info --show-commit "${ref}")"; done; \
-         echo "# human view (application, branch, active commit prefix):"; \
-         flatpak list --runtime --columns=application,branch,active | sed 's/^/# /'; } > /usr/share/dakota-builder/extensions.txt \
-    && cat /usr/share/dakota-builder/extensions.txt
-ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+         echo "# $(. /etc/os-release; echo "${PRETTY_NAME}"), glibc $(ldd --version | head -1)"; \
+         dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort; \
+         echo "# rustc: $(rustc --version)"; echo "# cargo: $(cargo --version)"; echo "# clang-22: $(clang-22 --version | head -1)"; \
+         echo "# bpftool: $(bpftool --version 2>&1 | head -1)"; } > /usr/share/dakota-builder/packages.txt \
+    && grep -E '^# ' /usr/share/dakota-builder/packages.txt
 LABEL org.opencontainers.image.title="dakota-builder" \
-      org.opencontainers.image.description="freedesktop SDK 26.08 with the Rust and LLVM extensions for the dakota-bins builds" \
+      org.opencontainers.image.description="Ubuntu 26.04 with the clang-22, Rust and libbpf toolchain for the dakota-bins builds" \
       org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers" \
       io.redcodeworks.dakota-builder.base="${BASE_DIGEST}"

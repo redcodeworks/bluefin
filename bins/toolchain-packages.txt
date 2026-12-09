@@ -1,0 +1,19 @@
+# apt packages of the build toolchain (Ubuntu 26.04), shared by bins/Containerfile and builder/Containerfile. One name per line; `#` comments allowed.
+# scx needs clang >= 18 (>= 22 for the cid-form schedulers), libbpf >= 1.2.2 and Rust >= 1.91 (INSTALL.md of sched-ext/scx lists these for Ubuntu 26.04).
+build-essential
+pkg-config
+git
+ca-certificates
+curl
+clang-22
+llvm-22
+libbpf-dev
+libelf-dev
+zlib1g-dev
+libzstd-dev
+protobuf-compiler
+cmake
+pahole
+bpftool
+rustc
+cargo

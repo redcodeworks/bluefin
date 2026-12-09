@@ -74,18 +74,16 @@ for _f in sorted((root / "bins").rglob("*.sh")):
         fail(f"bash -n {_f.relative_to(root)}: {_r.stderr.strip()}")
 if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
     fail("bins/dakota-bins.pub is not a public key")
-_lv = _benv.get("LLVM_VERSION", "")
-if not re.fullmatch(r"\d+\.\d+\.\d+", _lv) or int(_lv.split(".")[0]) < 22:
-    fail(f"bins/builder.env: LLVM_VERSION must be 22 or newer, got {_lv!r}")
-if not re.fullmatch(r"https://github\.com/llvm/llvm-project/releases/download/\S+", _benv.get("LLVM_URL", "")):
-    fail("bins/builder.env: LLVM_URL must be a GitHub release URL of llvm-project")
-if not re.fullmatch(r"[0-9a-f]{64}", _benv.get("LLVM_SHA256", "")):
-    fail("bins/builder.env: LLVM_SHA256 must be 64 hex characters")
-_il = (root / "bins/lib/install-llvm-bpf.sh").read_text()
-if not (0 <= _il.find("sha256sum -c") < _il.find("tar -xJf")):
-    fail("install-llvm-bpf.sh must verify the checksum before extracting")
-if "BPF_CLANG" not in _bcf:
-    fail("bins/Containerfile: the scx stage must set BPF_CLANG")
+if not _benv.get("BUILDER", "").startswith("docker.io/library/ubuntu:26.04@sha256:"):
+    fail("bins/builder.env: BUILDER must be docker.io/library/ubuntu:26.04 pinned by digest")
+_pk = [l.strip() for l in (root / "bins/toolchain-packages.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
+for _need in ("clang-22", "libbpf-dev", "rustc", "cargo"):
+    if _need not in _pk:
+        fail(f"bins/toolchain-packages.txt lacks {_need}")
+if "BPF_CLANG=clang-22" not in _bcf or "check-bpf-clang.sh" not in _bcf:
+    fail("bins/Containerfile: the scx stage must set BPF_CLANG=clang-22 and run check-bpf-clang.sh")
+if re.search(r"flatpak|LLVM_URL", _bcf):
+    fail("bins/Containerfile: no flatpak or LLVM tarball any more (Ubuntu builder)")
 print("ok bins:", _comps)
 
 # scripts compile
