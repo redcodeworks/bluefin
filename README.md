@@ -2,20 +2,32 @@
 
 Kevin's local layer on top of Bluefin Dakota (`ghcr.io/projectbluefin/dakota`): a derived bootc image that only adds files
 (kernel arguments in `/usr/lib/bootc/kargs.d`, `/etc` defaults, scripts), no packages (Dakota has no rpm/dnf).
+Built by GitHub Actions (PR: build only; `main`, daily 10:05 UTC and manual runs: push to
+`ghcr.io/redcodeworks/dakota-layers:latest` + date tag, then sign with cosign). The repo and the package are public.
+
+## Signing
+
+`cosign.pub` is the public key; the private key is the `SIGNING_SECRET` secret of the `signing` environment (limited to `main`),
+and `cosign.key` is git-ignored and never committed. The image carries a `sigstoreSigned` rule for its own repository in
+`/etc/containers/policy.json` (built by `scripts/add-policy-rule.py` from Dakota's own policy), so after booting it,
+`bootc upgrade` verifies signatures. The first switch happens on a machine without that rule and is unverified:
+check first with `cosign verify --key cosign.pub ghcr.io/redcodeworks/dakota-layers:latest`.
 
 ## Test 1: does a derived image honour kargs.d on Dakota's composefs backend?
 
+After the first build on `main` (and after making the GHCR package public in the package settings):
+
 ```
-cd ~/Repos/dakota-layers
-sudo podman build -t localhost/dakota-layers:test .
-sudo bootc switch --transport containers-storage localhost/dakota-layers:test
+sudo bootc switch ghcr.io/redcodeworks/dakota-layers:latest
 sudo bootc status                     # a staged deployment should appear
 systemctl reboot
 grep nox.layer_test /proc/cmdline     # expect nox.layer_test=1
+# then, to enforce signatures from now on:
+sudo bootc switch --enforce-container-sigpolicy ghcr.io/redcodeworks/dakota-layers:latest
 ```
 
 Back out: pick the previous entry in the boot menu, or `sudo bootc rollback` and reboot; then
-`sudo bootc switch ghcr.io/projectbluefin/dakota:latest` to follow upstream again; `sudo podman rmi localhost/dakota-layers:test`.
+`sudo bootc switch ghcr.io/projectbluefin/dakota:stable` to follow upstream again.
 
 The karg `nox.layer_test=1` is unknown to the kernel on purpose: it is harmless and shows in `/proc/cmdline`.
 File format per bootc docs and the image's own files: `kargs = [...]` (not `[kargs] append`).
