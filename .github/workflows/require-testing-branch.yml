@@ -1,6 +1,7 @@
 name: Require testing branch
 
-# main only changes through a pull request from the testing branch of this repository.
+# main only changes through a pull request from the testing branch of this repository. The wait for the testing build is not done here: the main ruleset
+# requires the push-build checks `Build and push image` and `Sign image` on the head commit (the testing tip).
 on:
   pull_request:
     branches: [main]
@@ -24,24 +25,3 @@ jobs:
             exit 1
           fi
           echo "ok: ${HEAD_REPO}:${HEAD_REF}"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Install Cosign
-        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-        with:
-          cosign-release: 'v3.1.5'
-      - name: The testing build of the PR head must be finished and signed
-        env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          IMAGE: ghcr.io/redcodeworks/dakota-layers
-        run: |
-          # Merging before the testing build of the head finished made `Promote image` fall back to a rebuild (PR #10). Anonymous reads
-          # are enough, the package is public. Fails at once instead of waiting: re-run this check after the testing build is done.
-          not_ready() { echo "::error::testing build of ${HEAD_SHA} is not finished or not signed yet ($1); re-run this check once the Build container image run on testing has finished"; exit 1; }
-          command -v skopeo > /dev/null || sudo apt-get install -y skopeo
-          digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:testing") || not_ready "cannot read ${IMAGE}:testing"
-          rev=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.dakota-layers.revision" }}' "docker://${IMAGE}:testing") || not_ready "cannot read the revision label"
-          [ "${rev}" = "${HEAD_SHA}" ] || not_ready ":testing is revision ${rev}"
-          cosign verify --key cosign.pub "${IMAGE}@${digest}" > /dev/null || not_ready "no valid signature on ${digest}"
-          echo "ok: ${IMAGE}:testing is ${HEAD_SHA}, signed (${digest})"

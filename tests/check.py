@@ -45,22 +45,42 @@ for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.re
 if str(_bins["bins"].get("if", "")).strip() != "always()":
     fail("bins.yml: the aggregate job `bins` must run with `if: always()`")
 
-# path filters (Kevin, 2026-12-09): the image workflows run only for their own directory; build.yml and test.yml must never be filtered
+# no builds on dev branches (Kevin, 2026-12-09): the image workflows have no pull_request trigger; their push paths stay filtered
+def _triggers(name):
+    _d = yaml.safe_load((root / ".github/workflows" / name).read_text())
+    return _d.get("on", _d.get(True))
+
+
+for _wf in ("bins.yml", "builder.yml", "build.yml"):
+    for _ev in ("pull_request", "pull_request_target"):
+        if _ev in _triggers(_wf):
+            fail(f"{_wf}: no {_ev} trigger (builds run on testing, not on dev branches)")
 for _wf, _paths in (("bins.yml", ["bins/**", ".github/workflows/bins.yml"]),
                     ("builder.yml", ["builder/**", "bins/toolchain-packages.txt", ".github/workflows/builder.yml"])):
-    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
-    _on = _on.get("on", _on.get(True))
-    for _ev in ("pull_request", "push"):
-        if sorted(_on[_ev].get("paths", [])) != sorted(_paths):
-            fail(f"{_wf}: {_ev} paths must be {_paths}, got {_on[_ev].get('paths')}")
+    _on = _triggers(_wf)
+    if sorted(_on["push"].get("paths", [])) != sorted(_paths):
+        fail(f"{_wf}: push paths must be {_paths}, got {_on['push'].get('paths')}")
     if "workflow_dispatch" not in _on:
         fail(f"{_wf}: workflow_dispatch is missing")
 for _wf in ("build.yml", "test.yml"):
-    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
-    _on = _on.get("on", _on.get(True))
-    for _ev, _cfg in _on.items():
+    for _ev, _cfg in _triggers(_wf).items():
         if isinstance(_cfg, dict) and ("paths" in _cfg or "paths-ignore" in _cfg):
             fail(f"{_wf}: {_ev} must have no paths or paths-ignore filter (it must run on every push or pull request)")
+for _wf in ("test.yml", "require-testing-branch.yml"):
+    if "pull_request" not in _triggers(_wf):
+        fail(f"{_wf}: must keep its pull_request trigger")
+_t = (root / ".github/workflows/test.yml").read_text()
+if re.search(r"podman\s+build|docker\s+build|buildx", _t):
+    fail("test.yml must not build images (no builds on dev branches)")
+_rt = (root / ".github/workflows/require-testing-branch.yml").read_text()
+if re.search(r"skopeo|cosign", _rt):
+    fail("require-testing-branch.yml must only check the head branch and repo (no skopeo or cosign step; the ruleset requires the build checks)")
+if "HEAD_REF" not in _rt or '"testing"' not in _rt:
+    fail("require-testing-branch.yml must keep the head-ref check for testing")
+_bn = [j.get("name") for j in yaml.safe_load((root / ".github/workflows/build.yml").read_text())["jobs"].values()]
+for _need in ("Build and push image", "Sign image"):
+    if _need not in _bn:
+        fail(f"build.yml must keep the job name {_need!r} (the main ruleset requires it)")
 print("ok path filters")
 
 # builder.yml: the sign job sits behind build
@@ -199,25 +219,58 @@ for f in sorted((root / "system_files/etc/security/limits.d").glob("*.conf")):
             fail(f"{f.name}:{n}: not a limits.conf line: {line!r}")
     print("ok limits:", f.name)
 
-# the octarine-bins pin: tag for humans, digest binds; the public key is committed
+# Containerfile stages: every FROM and --from names a stage defined earlier (or an external image), no stage is defined twice
+for _cf in sorted([root / "Containerfile"] + list(root.glob("*/Containerfile")) + list(root.glob("*/Containerfile.*"))):
+    _stages = []
+    _text = _cf.read_text().replace("\\\n", " ")
+    for _n, _line in enumerate(_text.splitlines(), 1):
+        _l = _line.strip()
+        _m = re.match(r"FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$", _l, re.I)
+        if _m:
+            _ref, _name = _m.group(1), _m.group(2)
+            if _ref in _stages or (_ref.startswith("${") is False and "/" not in _ref and ":" not in _ref and _ref != "scratch"):
+                if _ref not in _stages:
+                    fail(f"{_cf.relative_to(root)}:{_n}: FROM {_ref} names no earlier stage")
+            if _name:
+                if _name in _stages:
+                    fail(f"{_cf.relative_to(root)}:{_n}: stage {_name} is defined twice")
+                _stages.append(_name)
+        for _ref in re.findall(r"--(?:from|mount=[^ ]*from)=(\S+?)(?:,|\s|$)", _l) if _l.split(" ")[0].upper() in ("COPY", "RUN", "ADD") else []:
+            if _ref not in _stages and "/" not in _ref and ":" not in _ref:
+                fail(f"{_cf.relative_to(root)}:{_n}: --from={_ref} names no earlier stage")
+    print("ok containerfile stages:", _cf.relative_to(root), _stages)
+    if _cf.name == "Containerfile" and _cf.parent == root:
+        for _need in ("base", "binaries", "policy", "scx"):
+            if _need not in _stages:
+                fail(f"Containerfile: the stage {_need} is missing")
+
+# the dakota-bins pin: tag for humans, digest binds; the public key is bins/dakota-bins.pub; nothing of octarine-bins remains
 cf = (root / "Containerfile").read_text()
 tag = re.search(r"^ARG BINS_TAG=(\S+)$", cf, re.M)
 dig = re.search(r"^ARG BINS_DIGEST=(\S+)$", cf, re.M)
 img = re.search(r"^ARG BINS_IMAGE=(\S+)$", cf, re.M)
 if not (tag and dig and re.fullmatch(r"sha256:[0-9a-f]{64}", dig.group(1))):
     fail("Containerfile: BINS_TAG or BINS_DIGEST missing or malformed")
-elif not img or img.group(1) != "ghcr.io/redcodeworks/octarine-bins:${BINS_TAG}@${BINS_DIGEST}":
-    fail(f"Containerfile: BINS_IMAGE must be tag@digest of ghcr.io/redcodeworks/octarine-bins, got {img and img.group(1)}")
+elif not img or img.group(1) != "ghcr.io/redcodeworks/dakota-bins:${BINS_TAG}@${BINS_DIGEST}":
+    fail(f"Containerfile: BINS_IMAGE must be tag@digest of ghcr.io/redcodeworks/dakota-bins, got {img and img.group(1)}")
 else:
     print("ok bins pin:", tag.group(1), dig.group(1)[:19])
-if "BEGIN PUBLIC KEY" not in (root / "keys/octarine-bins.pub").read_text():
-    fail("keys/octarine-bins.pub is not a public key")
-for f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec").glob("*")):
-    r = subprocess.run(["bash", "-n", str(f)], capture_output=True, text=True)
-    if r.returncode:
-        fail(f"bash -n {f.name}: {r.stderr.strip()}")
+if (root / "keys").exists():
+    fail("keys/ must not exist any more (octarine-bins is no longer used)")
+for _wf in ("build.yml", "test.yml"):
+    _t = (root / ".github/workflows" / _wf).read_text()
+    if "cosign verify --key bins/dakota-bins.pub" not in _t or "ghcr.io/redcodeworks/dakota-bins@" not in _t:
+        fail(f"{_wf}: the BINS_DIGEST of the Containerfile must be verified with bins/dakota-bins.pub")
+_hits = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and "octarine-bins" in p.read_text(errors="ignore")
+         and p.name not in ("check.py", "CLAUDE.md", "README.md") and not str(p.relative_to(root)).startswith("bins/")]
+if _hits:
+    fail(f"octarine-bins is still referenced in {_hits}")
+for _f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec").glob("*")):
+    _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_f.name}: {_r.stderr.strip()}")
     else:
-        print("ok bash -n:", f.name)
+        print("ok bash -n:", _f.name)
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
