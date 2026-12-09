@@ -221,25 +221,33 @@ for f in sorted((root / "system_files/etc/security/limits.d").glob("*.conf")):
             fail(f"{f.name}:{n}: not a limits.conf line: {line!r}")
     print("ok limits:", f.name)
 
-# the octarine-bins pin: tag for humans, digest binds; the public key is committed
+# the dakota-bins pin: tag for humans, digest binds; the public key is bins/dakota-bins.pub; nothing of octarine-bins remains
 cf = (root / "Containerfile").read_text()
 tag = re.search(r"^ARG BINS_TAG=(\S+)$", cf, re.M)
 dig = re.search(r"^ARG BINS_DIGEST=(\S+)$", cf, re.M)
 img = re.search(r"^ARG BINS_IMAGE=(\S+)$", cf, re.M)
 if not (tag and dig and re.fullmatch(r"sha256:[0-9a-f]{64}", dig.group(1))):
     fail("Containerfile: BINS_TAG or BINS_DIGEST missing or malformed")
-elif not img or img.group(1) != "ghcr.io/redcodeworks/octarine-bins:${BINS_TAG}@${BINS_DIGEST}":
-    fail(f"Containerfile: BINS_IMAGE must be tag@digest of ghcr.io/redcodeworks/octarine-bins, got {img and img.group(1)}")
+elif not img or img.group(1) != "ghcr.io/redcodeworks/dakota-bins:${BINS_TAG}@${BINS_DIGEST}":
+    fail(f"Containerfile: BINS_IMAGE must be tag@digest of ghcr.io/redcodeworks/dakota-bins, got {img and img.group(1)}")
 else:
     print("ok bins pin:", tag.group(1), dig.group(1)[:19])
-if "BEGIN PUBLIC KEY" not in (root / "keys/octarine-bins.pub").read_text():
-    fail("keys/octarine-bins.pub is not a public key")
-for f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec").glob("*")):
-    r = subprocess.run(["bash", "-n", str(f)], capture_output=True, text=True)
-    if r.returncode:
-        fail(f"bash -n {f.name}: {r.stderr.strip()}")
+if (root / "keys").exists():
+    fail("keys/ must not exist any more (octarine-bins is no longer used)")
+for _wf in ("build.yml", "test.yml"):
+    _t = (root / ".github/workflows" / _wf).read_text()
+    if "cosign verify --key bins/dakota-bins.pub" not in _t or "ghcr.io/redcodeworks/dakota-bins@" not in _t:
+        fail(f"{_wf}: the BINS_DIGEST of the Containerfile must be verified with bins/dakota-bins.pub")
+_hits = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and "octarine-bins" in p.read_text(errors="ignore")
+         and p.name not in ("check.py", "CLAUDE.md", "README.md") and not str(p.relative_to(root)).startswith("bins/")]
+if _hits:
+    fail(f"octarine-bins is still referenced in {_hits}")
+for _f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec").glob("*")):
+    _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_f.name}: {_r.stderr.strip()}")
     else:
-        print("ok bash -n:", f.name)
+        print("ok bash -n:", _f.name)
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)

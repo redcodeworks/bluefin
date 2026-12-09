@@ -24,7 +24,7 @@ What you get on top of Dakota:
 - Kernel arguments for AMD machines (`iommu=pt`, and the amdgpu overdrive bit for tools such as LACT).
 - A few sysctl defaults: BBR congestion control, MTU probing, IPv6 privacy addresses, memory overcommit and Magic SysRq on.
 - A larger locked-memory limit for members of the `wheel` group (games and emulators).
-- The sched_ext CPU schedulers (`scx_*`), installed but off. Try one with `sudo systemctl start scx@rusty.service` (any name in
+- The sched_ext CPU schedulers (`scx_*`) and the extest library (`libextest.so`, for Steam Input on Wayland, only when you point `LD_PRELOAD` at it), installed but off. Try one with `sudo systemctl start scx@rusty.service` (any name in
   `/usr/share/dakota-layers/schedulers.tsv`, without the `scx_` prefix), look at `cat /sys/kernel/sched_ext/root/ops`, and go back
   with `sudo systemctl stop scx@rusty.service`.
 
@@ -51,7 +51,7 @@ GPL-2.0, extest is MIT); the license texts are inside the image under `/usr/shar
 - [Bluefin Dakota](https://github.com/projectbluefin/dakota) by the Bluefin project, built on GNOME OS and freedesktop-sdk.
 - [Universal Blue's image-template](https://github.com/ublue-os/image-template) for the build and signing approach.
 - [scx](https://github.com/sched-ext/scx) by the sched-ext authors, [extest](https://github.com/Supreeeme/extest) by Supreeeme and
-  contributors, and my own [octarine-bins](https://github.com/redcodeworks/octarine-bins), where the scheduler builds started.
+  contributors, and my own [octarine-os](https://github.com/redcodeworks/octarine-os), where the scheduler setup started.
 
 ## Disclaimer
 
