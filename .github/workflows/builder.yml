@@ -1,22 +1,22 @@
-name: Dakota bins builder image
-# Builds ghcr.io/redcodeworks/dakota-bins-builder (bins/builder/): the pinned freedesktop SDK plus its extensions, installed once.
+name: Dakota builder image
+# Builds ghcr.io/redcodeworks/dakota-builder (builder/): the pinned freedesktop SDK plus its extensions, installed once.
 # Pull request (paths below): builds only, no push, no signing.
 # testing push (same paths): pushes `<date>-<sha>`, then `sign` signs the digest with BINS_SIGNING_SECRET and only then moves `testing`.
 # Manual dispatch: always builds; on testing it also publishes and signs, on another ref it only validates. No schedule.
 on:
   pull_request:
     branches: [testing]
-    paths: ['bins/builder/**', 'bins/builder.env', '.github/workflows/bins-builder.yml']
+    paths: ['builder/**', 'bins/builder.env', '.github/workflows/builder.yml']
   push:
     branches: [testing]
-    paths: ['bins/builder/**', 'bins/builder.env', '.github/workflows/bins-builder.yml']
+    paths: ['builder/**', 'bins/builder.env', '.github/workflows/builder.yml']
   workflow_dispatch:
 
 env:
-  IMAGE: ghcr.io/redcodeworks/dakota-bins-builder
+  IMAGE: ghcr.io/redcodeworks/dakota-builder
 
 concurrency:
-  group: bins-builder-${{ github.ref }}
+  group: builder-${{ github.ref }}
   cancel-in-progress: false
 
 permissions: {}
@@ -46,19 +46,19 @@ jobs:
       - name: Build
         run: |
           set -euo pipefail
-          # builder.env is KEY=VALUE lines, parsed here and never sourced
+          # bins/builder.env is KEY=VALUE lines, parsed here and never sourced
           base=$(sed -n 's/^BUILDER=//p' bins/builder.env)
           [[ "${base}" =~ @(sha256:[0-9a-f]{64})$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
           digest=${BASH_REMATCH[1]}
-          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" -f bins/builder/Containerfile -t "${IMAGE}:build" bins/builder
+          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" -f builder/Containerfile -t "${IMAGE}:build" builder
           c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")
           mkdir /tmp/ext
-          podman cp "${c}:/usr/share/dakota-bins-builder/extensions.txt" /tmp/ext/
+          podman cp "${c}:/usr/share/dakota-builder/extensions.txt" /tmp/ext/
           podman rm "${c}" > /dev/null
           cat /tmp/ext/extensions.txt
           # the extension list as a label: a metadata-only second build on the cached layers
           list=$(grep -v '^#' /tmp/ext/extensions.txt | tr '\t\n' ' ;' | sed 's/;$//')
-          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" --label "io.redcodeworks.dakota-bins-builder.extensions=${list}" -f bins/builder/Containerfile -t "${IMAGE}:build" bins/builder
+          podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" --label "io.redcodeworks.dakota-builder.extensions=${list}" -f builder/Containerfile -t "${IMAGE}:build" builder
       - name: Check the toolchain runs in the built image
         run: |
           set -euo pipefail

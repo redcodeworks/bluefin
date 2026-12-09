@@ -19,7 +19,7 @@ is GNOME OS / BuildStream based, has no rpm or dnf, and may have no shell, so th
   `/usr/share/licenses/dakota-layers-scx/`; state later in `/var/lib/dakota-layers`, `/run/dakota-layers`.
 - `scripts/`: `add-policy-rule.py` (adds the `sigstoreSigned` rule for this repo's own registry path to Dakota's `policy.json`), `install-scx.sh`, `gen-schedulers.sh`.
 - `registries.d/`: sigstore attachments for `ghcr.io/redcodeworks`. `cosign.pub`: public key of the main image. `keys/octarine-bins.pub`: octarine-bins' public key.
-- `bins/`: the dakota-bins build (see below). `tests/check.py` (fast checks, `python3 -I tests/check.py`), `tests/check_scx_tree.py` (checks of a tree of scx files,
+- `bins/`: the dakota-bins build (see below). `builder/Containerfile`: the dakota-builder image (below). `tests/check.py` (fast checks, `python3 -I tests/check.py`), `tests/check_scx_tree.py` (checks of a tree of scx files,
   constant `DAKOTA_GLIBC_MAX = (2, 44)`), `tests/fixtures/`.
 
 ## Git flow
@@ -65,3 +65,10 @@ SOURCE, BUILDINFO), so `scripts/install-scx.sh` works on both. Components v1: sc
 Pipeline in `bins.yml`: `plan` (matrix from `components.tsv`, skip when the `inputs-<hash>` tag is the signed `testing`), `build` matrix (one job per component, artifacts), `assemble` (checks, push on testing),
 `sign`, `promote` (main retags `latest`), aggregate `bins` (`if: always()`, not in any ruleset). PRs build and assemble without push or sign. The package is private after the first push: Kevin makes it public.
 The main image still consumes octarine-bins; swapping its pin to dakota-bins is a later layer once a first `:testing` dakota-bins exists.
+
+## builder/ (dakota-builder)
+`ghcr.io/redcodeworks/dakota-builder`: the digest-pinned freedesktop SDK 26.08 base (`BUILDER` in `bins/builder.env`) plus the extensions rust-stable, llvm23, Compat.i386 and toolchain-i386, installed ONCE
+with `flatpak install` (the `//26.08` refs float, so doing it in every job would break "builds only when pins change"); the exact refs and commits are in `/usr/share/dakota-builder/extensions.txt` and an OCI label.
+`.github/workflows/builder.yml`: PRs build without push; testing pushes that change `builder/**` or `bins/builder.env` push `<date>-<sha>`, then `sign` (environment `signing`, `BINS_SIGNING_SECRET`,
+`bins/dakota-bins.pub`) signs and moves `:testing`; dispatch always builds; no cron. The matrix builds of `bins/Containerfile` still install the extensions themselves: switching them to this image by digest
+(plus a cosign verify in CI) is a later layer once a first `:testing` exists. Private package after the first push until Kevin makes it public.
