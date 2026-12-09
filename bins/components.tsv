@@ -1,3 +1,4 @@
 # component   (one stage each in bins/Containerfile; every component is required)
 scx
 extest
+gamemode

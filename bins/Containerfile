@@ -24,3 +24,10 @@ COPY lib /binaries/lib
 COPY extest /binaries/extest
 RUN /binaries/lib/fetch-source.sh /binaries/extest/upstream.env /src
 RUN STAGE_SH=/binaries/lib/stage.sh /binaries/extest/build.sh /binaries/extest/upstream.env /src /out
+
+# ---- gamemode (daemon side only; inih built statically from the upstream wrap, which downloads it during `meson setup`)
+FROM toolchain AS gamemode
+COPY lib /binaries/lib
+COPY gamemode /binaries/gamemode
+RUN /binaries/lib/fetch-source.sh /binaries/gamemode/upstream.env /src
+RUN STAGE_SH=/binaries/lib/stage.sh /binaries/gamemode/build.sh /binaries/gamemode/upstream.env /src /out

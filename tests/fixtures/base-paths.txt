@@ -1,0 +1,7 @@
+# Files of the Dakota base image that the Containerfile may `COPY --from=base`. Each was checked to exist: /usr/lib/pam.d/polkit-1 and /etc/firewalld/firewalld.conf
+# and /etc/containers/policy.json on the booted machine (same Dakota); /etc/pam.d/sudo only through a green testing build (the local copy on nox is Kevin's own edit).
+# Dakota has NO /etc/pam.d/polkit-1 (only the vendor copy under /usr/lib/pam.d).
+/etc/containers/policy.json
+/etc/firewalld/firewalld.conf
+/etc/pam.d/sudo
+/usr/lib/pam.d/polkit-1

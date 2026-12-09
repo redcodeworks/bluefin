@@ -104,6 +104,19 @@ if not _comps:
 for _c in _comps:
     if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
         fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
+if "gamemode" not in _comps:
+    fail("bins/components.tsv must list gamemode")
+else:
+    _ge = dict(l.split("=", 1) for l in (root / "bins/gamemode/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
+    if _ge.get("UPSTREAM_REPO") != "FeralInteractive/gamemode" or not re.fullmatch(r"[0-9a-f]{40}", _ge.get("UPSTREAM_COMMIT", "")) or not _ge.get("UPSTREAM_TAG"):
+        fail(f"bins/gamemode/upstream.env: expected FeralInteractive/gamemode, a tag and a 40-hex commit, got {_ge}")
+    if not re.search(r"^FROM toolchain AS gamemode$", _bcf, re.M):
+        fail("bins/Containerfile: the gamemode stage must be FROM toolchain")
+    _gb = (root / "bins/gamemode/build.sh").read_text()
+    for _need in ("--force-fallback-for=inih", "-Dinih:default_library=static", "-Dwith-examples=false"):
+        if _need not in _gb:
+            fail(f"bins/gamemode/build.sh lacks {_need}")
+    print("ok gamemode component:", _ge.get("UPSTREAM_TAG"), _ge.get("UPSTREAM_COMMIT", "")[:12])
 for _f in sorted((root / "bins").rglob("*.sh")):
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
@@ -337,7 +350,7 @@ _jt = _just.read_text()
 if re.search(r"\$HOME|XDG_CONFIG_HOME", _jt):
     fail("60-custom.just must use the absolute /usr/share/dakota-layers paths")
 
-# pam-u2f patch: on the base fixtures the result equals the staged .local files byte for byte (kept as tests/fixtures/pam-*.expected), idempotent, fails without the anchor
+# pam-u2f patch: on the base fixtures the result equals the staged .local files byte for byte (tests/fixtures/pam-*.expected; polkit-1.base is the real vendor file), idempotent, fails without the anchor
 for _kind, _base_f, _exp in (("sudo", "pam-sudo.base", "pam-sudo.expected"), ("polkit-1", "pam-polkit-1.base", "pam-polkit-1.expected")):
     _r, _o = _patch("pam-u2f", root / "tests/fixtures" / _base_f, _kind)
     if _r.returncode:
@@ -360,6 +373,18 @@ for _kind, _base_f, _exp in (("sudo", "pam-sudo.base", "pam-sudo.expected"), ("p
 _dr = root / "system_files/usr/lib/systemd/system/polkit-agent-helper@.service.d/10-u2f.conf"
 if not _dr.is_file() or "[Service]" not in _dr.read_text():
     fail("polkit-agent-helper@.service.d/10-u2f.conf is missing or has no [Service] section")
+
+# every `COPY --from=base` source must be a path known to exist in Dakota (tests/fixtures/base-paths.txt); a wrong one only fails the testing build
+_known = {l.strip() for l in (root / "tests/fixtures/base-paths.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
+_srcs = re.findall(r"^COPY --from=base (\S+) ", (root / "Containerfile").read_text(), re.M)
+if not _srcs:
+    fail("Containerfile: no COPY --from=base found")
+for _s in _srcs:
+    if _s not in _known:
+        fail(f"Containerfile: COPY --from=base {_s} is not in tests/fixtures/base-paths.txt (verify the path exists in Dakota first)")
+print("ok base COPY sources:", _srcs)
+if (root / "tests/fixtures/pam-polkit-1.base").stat().st_size != 155:
+    fail("tests/fixtures/pam-polkit-1.base must be Dakota's real 155-byte vendor /usr/lib/pam.d/polkit-1")
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
