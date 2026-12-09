@@ -45,22 +45,44 @@ for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.re
 if str(_bins["bins"].get("if", "")).strip() != "always()":
     fail("bins.yml: the aggregate job `bins` must run with `if: always()`")
 
-# path filters (Kevin, 2026-12-09): the image workflows run only for their own directory; build.yml and test.yml must never be filtered
+# no builds on dev branches (Kevin, 2026-12-09): the image workflows have no pull_request trigger; their push paths stay filtered
+def _triggers(name):
+    _d = yaml.safe_load((root / ".github/workflows" / name).read_text())
+    return _d.get("on", _d.get(True))
+
+
+for _wf in ("bins.yml", "builder.yml", "build.yml"):
+    for _ev in ("pull_request", "pull_request_target"):
+        if _ev in _triggers(_wf):
+            fail(f"{_wf}: no {_ev} trigger (builds run on testing, not on dev branches)")
 for _wf, _paths in (("bins.yml", ["bins/**", ".github/workflows/bins.yml"]),
                     ("builder.yml", ["builder/**", "bins/toolchain-packages.txt", ".github/workflows/builder.yml"])):
-    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
-    _on = _on.get("on", _on.get(True))
-    for _ev in ("pull_request", "push"):
-        if sorted(_on[_ev].get("paths", [])) != sorted(_paths):
-            fail(f"{_wf}: {_ev} paths must be {_paths}, got {_on[_ev].get('paths')}")
+    _on = _triggers(_wf)
+    if sorted(_on["push"].get("paths", [])) != sorted(_paths):
+        fail(f"{_wf}: push paths must be {_paths}, got {_on['push'].get('paths')}")
     if "workflow_dispatch" not in _on:
         fail(f"{_wf}: workflow_dispatch is missing")
 for _wf in ("build.yml", "test.yml"):
-    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
-    _on = _on.get("on", _on.get(True))
-    for _ev, _cfg in _on.items():
+    for _ev, _cfg in _triggers(_wf).items():
         if isinstance(_cfg, dict) and ("paths" in _cfg or "paths-ignore" in _cfg):
             fail(f"{_wf}: {_ev} must have no paths or paths-ignore filter (it must run on every push or pull request)")
+for _wf in ("test.yml", "require-testing-branch.yml"):
+    if "pull_request" not in _triggers(_wf):
+        fail(f"{_wf}: must keep its pull_request trigger")
+_t = (root / ".github/workflows/test.yml").read_text()
+if re.search(r"podman\s+build|docker\s+build|buildx", _t):
+    fail("test.yml must not build images (no builds on dev branches)")
+if "check_scx_tree.py" not in (root / ".github/workflows/build.yml").read_text():
+    fail("build.yml must run tests/check_scx_tree.py on the files of the built image")
+_rt = (root / ".github/workflows/require-testing-branch.yml").read_text()
+if re.search(r"skopeo|cosign", _rt):
+    fail("require-testing-branch.yml must only check the head branch and repo (no skopeo or cosign step; the ruleset requires the build checks)")
+if "HEAD_REF" not in _rt or '"testing"' not in _rt:
+    fail("require-testing-branch.yml must keep the head-ref check for testing")
+_bn = [j.get("name") for j in yaml.safe_load((root / ".github/workflows/build.yml").read_text())["jobs"].values()]
+for _need in ("Build and push image", "Sign image"):
+    if _need not in _bn:
+        fail(f"build.yml must keep the job name {_need!r} (the main ruleset requires it)")
 print("ok path filters")
 
 # builder.yml: the sign job sits behind build
