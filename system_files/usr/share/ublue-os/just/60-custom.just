@@ -48,3 +48,23 @@ gnome-candy *args:
     d=/usr/share/dakota-layers
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/gnome-candy.sh" "$@"
+
+# Add your user to the gamemode group so gamemoded may use its helpers (sudo)
+[group('Setup')]
+[positional-arguments]
+gamemode-setup *args:
+    #!/usr/bin/env bash
+    set -uo pipefail
+    case "${1:-}" in
+        "") ;;
+        help | --help | -h)
+            echo "ujust gamemode-setup: adds $USER to the group gamemode (sudo usermod -aG gamemode), which gamemode's polkit rule needs for the CPU governor, split-lock and core helpers."
+            echo "Log out and in again afterwards. Undo: sudo gpasswd -d $USER gamemode"
+            exit 0 ;;
+        *) echo "Usage: ujust gamemode-setup" >&2; exit 1 ;;
+    esac
+    if id -nG "$USER" | tr ' ' '\n' | grep -qx gamemode; then echo "Already done: $USER is in the group gamemode."; exit 0; fi
+    echo "Uses sudo (security-key touch) to add $USER to the group gamemode."
+    getent group gamemode > /dev/null || sudo systemd-sysusers || { echo "The group gamemode does not exist and systemd-sysusers failed." >&2; exit 1; }
+    sudo usermod -aG gamemode "$USER" || { echo "Failed. Run it yourself: sudo usermod -aG gamemode $USER" >&2; exit 1; }
+    echo "Done. Log out and in again. Undo: sudo gpasswd -d $USER gamemode"

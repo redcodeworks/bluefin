@@ -318,7 +318,7 @@ xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml")
 
 # ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our five recipes, none colliding with Dakota's, scripts parse, no /home paths
 _just = root / "system_files/usr/share/ublue-os/just/60-custom.just"
-_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy"}
+_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup"}
 _dakota = {"benchmark", "bios", "bios-info", "bluefin-apps", "bluefin-cli", "changelogs", "check-anticheat", "clean-system", "confirm", "device-info", "devmode", "dx-group",
            "enroll-secure-boot-key", "file-issue", "flutter", "kargs", "manage-virtualization", "mount-drive", "rebase-helper", "report", "reseal-tpm-unlock",
            "secure-boot-status", "setup-virtualization", "update", "verify"}
@@ -385,6 +385,27 @@ for _s in _srcs:
 print("ok base COPY sources:", _srcs)
 if (root / "tests/fixtures/pam-polkit-1.base").stat().st_size != 155:
     fail("tests/fixtures/pam-polkit-1.base must be Dakota's real 155-byte vendor /usr/lib/pam.d/polkit-1")
+
+# gamemode in the main image: the daemon tree is copied from the dakota-bins pin, /etc/gamemode.ini has both hooks, the hook wrapper parses
+_cft = (root / "Containerfile").read_text()
+if "COPY --from=binaries /gamemode/root/ /" not in _cft:
+    fail("Containerfile: the final stage must COPY --from=binaries /gamemode/root/ /")
+_fin = _cft[_cft.rindex("\nFROM base"):]
+if re.search(r"^RUN\b", _fin, re.M):
+    fail("the final Dakota stage must have no RUN")
+import configparser
+_gi = configparser.ConfigParser(interpolation=None, strict=False)
+_gi.read(root / "system_files/etc/gamemode.ini")
+_hooks = [_gi.get("custom", k, fallback="") for k in ("start", "end")]
+if _hooks != ["/usr/libexec/dakota-layers/gamemode-profile start", "/usr/libexec/dakota-layers/gamemode-profile end"]:
+    fail(f"gamemode.ini [custom] start/end hooks wrong: {_hooks}")
+_gp = root / "system_files/usr/libexec/dakota-layers/gamemode-profile"
+if not _gp.stat().st_mode & 0o111:
+    fail("gamemode-profile must be executable")
+_r = subprocess.run(["sh", "-n", str(_gp)], capture_output=True, text=True)
+if _r.returncode:
+    fail(f"sh -n gamemode-profile: {_r.stderr.strip()}")
+print("ok gamemode install: copy, hooks, wrapper")
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
