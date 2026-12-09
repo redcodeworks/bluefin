@@ -238,7 +238,7 @@ for _cf in sorted([root / "Containerfile"] + list(root.glob("*/Containerfile")) 
                 fail(f"{_cf.relative_to(root)}:{_n}: --from={_ref} names no earlier stage")
     print("ok containerfile stages:", _cf.relative_to(root), _stages)
     if _cf.name == "Containerfile" and _cf.parent == root:
-        for _need in ("base", "binaries", "policy", "scx"):
+        for _need in ("base", "binaries", "policy", "scx", "patch"):
             if _need not in _stages:
                 fail(f"Containerfile: the stage {_need} is missing")
 
@@ -269,6 +269,39 @@ for _f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec"
         fail(f"bash -n {_f.name}: {_r.stderr.strip()}")
     else:
         print("ok bash -n:", _f.name)
+
+# /etc patch script (patch stage): the firewalld DefaultZone patch on the fixture, and its idempotence; the sysctl keys of the personal settings are present once
+def _patch(mode, src, kind):
+    out = pathlib.Path(tempfile.mkdtemp()) / "out"
+    r = subprocess.run([sys.executable, "-I", str(root / "scripts/patch-etc.py"), mode, str(src), str(out), kind], capture_output=True, text=True)
+    return r, out
+
+_fw = root / "tests/fixtures/firewalld.conf.base"
+_r, _o = _patch("firewalld-zone", _fw, "lax")
+if _r.returncode:
+    fail(f"patch-etc.py firewalld-zone: {_r.stderr.strip()}")
+else:
+    _t = _o.read_text()
+    _base = _fw.read_text()
+    if len(re.findall(r"^DefaultZone=lax$", _t, re.M)) != 1 or _t.replace("DefaultZone=lax", "DefaultZone=FedoraWorkstation") != _base:
+        fail("patch-etc.py firewalld-zone: result is not the fixture with only DefaultZone=lax changed")
+    _r2, _o2 = _patch("firewalld-zone", _o, "lax")
+    if _r2.returncode or _o2.read_text() != _t:
+        fail("patch-etc.py firewalld-zone is not idempotent")
+    else:
+        print("ok patch-etc firewalld-zone: DefaultZone=lax, idempotent")
+_nz = pathlib.Path(tempfile.mkdtemp()) / "nozone"
+_nz.write_text("# no zone line\nCleanupOnExit=yes\n")
+if _patch("firewalld-zone", _nz, "lax")[0].returncode == 0:
+    fail("patch-etc.py firewalld-zone must fail when DefaultZone= is absent")
+_sc = (root / "system_files/usr/lib/sysctl.d/70-dakota-layers.conf").read_text()
+for _k in ("kernel.kptr_restrict", "vm.max_map_count", "fs.inotify.max_user_instances", "vm.page-cluster"):
+    if len(re.findall(rf"^{re.escape(_k)}\s*=", _sc, re.M)) != 1:
+        fail(f"sysctl key {_k} must appear exactly once in 70-dakota-layers.conf")
+if not (root / "system_files/usr/lib/firewalld/zones/lax.xml").is_file() or not (root / "system_files/etc/ssh/sshd_config.d/40-hardening.conf").is_file():
+    fail("lax.xml or the sshd hardening drop-in is missing")
+import xml.dom.minidom
+xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml"))
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
