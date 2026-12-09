@@ -3,7 +3,7 @@ name: Dakota binaries image
 # plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
 #   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, checks it, pushes on testing. sign: signs the digest, then moves
 #   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
-# Pull request (paths bins/** and this file): builds and checks the image, pushes and signs nothing.
+# The workflow runs only when files of bins/ or this file change (pull_request and push; a dispatch is unfiltered). Pull request: builds and checks the image, pushes and signs nothing.
 # testing push: builds only when the inputs changed (the inputs tag `inputs-<hash>` of the bins/ tree and this workflow does not point at the signed `testing`
 #   image); pushes `<date>-<sha>` and `inputs-<hash>`, then the sign job signs the digest and only then moves `testing`.
 # main push: retags the signed `testing` image to `latest` (no rebuild; fails unless testing verifies with bins/dakota-bins.pub).
@@ -14,6 +14,7 @@ on:
     paths: ['bins/**', '.github/workflows/bins.yml']
   push:
     branches: [testing, main]
+    paths: ['bins/**', '.github/workflows/bins.yml']
   workflow_dispatch:
 
 env:

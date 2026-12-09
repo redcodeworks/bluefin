@@ -45,6 +45,24 @@ for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.re
 if str(_bins["bins"].get("if", "")).strip() != "always()":
     fail("bins.yml: the aggregate job `bins` must run with `if: always()`")
 
+# path filters (Kevin, 2026-12-09): the image workflows run only for their own directory; build.yml and test.yml must never be filtered
+for _wf, _paths in (("bins.yml", ["bins/**", ".github/workflows/bins.yml"]),
+                    ("builder.yml", ["builder/**", "bins/toolchain-packages.txt", ".github/workflows/builder.yml"])):
+    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    _on = _on.get("on", _on.get(True))
+    for _ev in ("pull_request", "push"):
+        if sorted(_on[_ev].get("paths", [])) != sorted(_paths):
+            fail(f"{_wf}: {_ev} paths must be {_paths}, got {_on[_ev].get('paths')}")
+    if "workflow_dispatch" not in _on:
+        fail(f"{_wf}: workflow_dispatch is missing")
+for _wf in ("build.yml", "test.yml"):
+    _on = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    _on = _on.get("on", _on.get(True))
+    for _ev, _cfg in _on.items():
+        if isinstance(_cfg, dict) and ("paths" in _cfg or "paths-ignore" in _cfg):
+            fail(f"{_wf}: {_ev} must have no paths or paths-ignore filter (it must run on every push or pull request)")
+print("ok path filters")
+
 # builder.yml: the sign job sits behind build
 _bb = yaml.safe_load((root / ".github/workflows/builder.yml").read_text())["jobs"]
 _c = str(_bb["sign"].get("if", ""))
