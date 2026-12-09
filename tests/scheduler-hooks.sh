@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Behavior tests of the GameMode scheduler hook (gamemode-hook, gamemode-lib.sh) and of `ujust scheduler`'s script (scheduler.sh), with a stub systemctl
 # and a fake sysfs/registry/config: no root, no real sched_ext. Run from tests/check.py; prints "ok ..." lines and exits non-zero on the first failure.
+# Nothing here may touch the desktop, the journal or the system: every script runs under `env -i` (no D-Bus session, no user variables) with stubs for
+# systemctl, notify-send, logger, gamemoded, journalctl, sudo, pkexec and powerprofilesctl first on PATH; the stubs record their arguments, and any stub that must
+# never be called (sudo, pkexec, powerprofilesctl, journalctl, gamemoded) is asserted to be uncalled at the end.
 set -uo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib=${root}/system_files/usr/libexec/dakota-layers
@@ -30,16 +33,25 @@ cat > "${T}/profile" <<'S'
 #!/bin/sh
 echo "$1" >> "${T}/profile-calls"
 S
-chmod +x "${T}/bin/systemctl" "${T}/profile"
-export T PATH="${T}/bin:${PATH}"
-export DAKOTA_SCX_REGISTRY="${T}/reg" DAKOTA_SCX_SYSFS="${T}/sys" DAKOTA_SCX_STATE="${T}/st" DAKOTA_SCX_USER_CONF="${T}/cfg/dakota-layers/scheduler.conf"
-export DAKOTA_SCX_RUN_DIR="${T}/run" DAKOTA_SCX_ACTIVE_WAIT=1 DAKOTA_GAMEMODE_PROFILE="${T}/profile"
-export SCHEDULER_REGISTRY="${T}/reg" SCHEDULER_SYSFS="${T}/sys" SCHEDULER_STATE_DIR="${T}/st" SCHEDULER_USER_CONF="${DAKOTA_SCX_USER_CONF}"
+for n in notify-send logger; do
+    printf '#!/bin/sh\necho "$*" >> "%s/%s.calls"\n' "${T}" "${n}" > "${T}/bin/${n}"
+done
+for n in sudo pkexec powerprofilesctl journalctl gamemoded; do
+    printf '#!/bin/sh\necho "%s $*" >> "%s/forbidden.calls"\nexit 1\n' "${n}" "${T}" > "${T}/bin/${n}"
+done
+chmod +x "${T}/bin/"* "${T}/profile"
+mkdir -p "${T}/home" "${T}/xdg"
+# the scrubbed environment every script runs in: no DBUS_SESSION_BUS_ADDRESS, no DISPLAY, no user HOME
+E=(env -i PATH="${T}/bin:/usr/bin:/bin" HOME="${T}/home" XDG_RUNTIME_DIR="${T}/xdg" T="${T}"
+    DAKOTA_SCX_REGISTRY="${T}/reg" DAKOTA_SCX_SYSFS="${T}/sys" DAKOTA_SCX_STATE="${T}/st" DAKOTA_SCX_USER_CONF="${T}/cfg/dakota-layers/scheduler.conf"
+    DAKOTA_SCX_RUN_DIR="${T}/run" DAKOTA_SCX_ACTIVE_WAIT=1 DAKOTA_GAMEMODE_PROFILE="${T}/profile"
+    SCHEDULER_REGISTRY="${T}/reg" SCHEDULER_SYSFS="${T}/sys" SCHEDULER_STATE_DIR="${T}/st" SCHEDULER_USER_CONF="${T}/cfg/dakota-layers/scheduler.conf")
+DAKOTA_SCX_USER_CONF="${T}/cfg/dakota-layers/scheduler.conf"
 
 die() { echo "FAIL: $*" >&2; exit 1; }
 active() { cat "${T}/sys/root/ops" 2>/dev/null | sed 's/_1.0_x86_64//'; }
-reset() { : > "${T}/sys/root/ops"; rm -f "${T}/enabled/"* "${T}/calls" "${T}/profile-calls" "${T}/run/switched" "${DAKOTA_SCX_USER_CONF}"; }
-hook() { "${lib}/gamemode-hook" "$1"; local rc=$?; [ "${rc}" -eq 0 ] || die "gamemode-hook $1 exited ${rc}, it must always exit 0"; }
+reset() { : > "${T}/sys/root/ops"; rm -f "${T}/enabled/"* "${T}/calls" "${T}/notify-send.calls" "${T}/logger.calls" "${T}/profile-calls" "${T}/run/switched" "${DAKOTA_SCX_USER_CONF}"; }
+hook() { "${E[@]}" "${lib}/gamemode-hook" "$1" 2>/dev/null; local rc=$?; [ "${rc}" -eq 0 ] || die "gamemode-hook $1 exited ${rc}, it must always exit 0"; }
 conf() { printf 'GAMEMODE_SCHED=%s\n' "$1" > "${DAKOTA_SCX_USER_CONF}"; }
 
 # 1. no choice (absent file): no scheduler call at all, the profile step still runs
@@ -54,12 +66,15 @@ echo "ok hook: no choice means no switch, profile step runs"
 reset; conf lavd
 hook start; [ "$(active)" = lavd ] || die "start did not switch to lavd (active: $(active))"
 hook end; [ -z "$(active)" ] || die "end did not return to the kernel default (active: $(active))"
-echo "ok hook: lavd during the game, kernel default after"
+[ ! -e "${T}/notify-send.calls" ] || die "a successful switch must not notify: $(cat "${T}/notify-send.calls")"
+grep -q 'switched to lavd' "${T}/logger.calls" || die "the switch was not logged through logger"
+echo "ok hook: lavd during the game, kernel default after (no notification, logged)"
 
 # 3. boot choice rusty, game scheduler lavd: lavd then rusty back; every systemctl call has ONE unit
 reset; conf lavd; touch "${T}/enabled/rusty"; echo rusty_1.0_x86_64 > "${T}/sys/root/ops"
 hook start; [ "$(active)" = lavd ] || die "no switch to lavd (active: $(active))"
 hook end; [ "$(active)" = rusty ] || die "boot scheduler rusty not restored (active: $(active))"
+[ ! -e "${T}/notify-send.calls" ] || die "a successful switch and restore must not notify: $(cat "${T}/notify-send.calls")"
 echo "ok hook: switch to lavd and restore the boot scheduler rusty"
 
 # 4. game choice none: the running scheduler is stopped, the boot choice returns
@@ -71,25 +86,33 @@ echo "ok hook: none stops the scheduler for the game, boot choice restored"
 # 5. invalid name in the file is ignored (treated as skip)
 reset; conf '../evil'; echo rusty_1.0_x86_64 > "${T}/sys/root/ops"
 if hook start; grep -Eq '^(start|stop) ' "${T}/calls" 2>/dev/null; then die "an unregistered name must not reach systemctl"; fi
-echo "ok hook: unregistered name ignored"
+grep -q "ignoring GAMEMODE_SCHED" "${T}/logger.calls" || die "an ignored name must be logged"
+[ ! -e "${T}/notify-send.calls" ] || die "an ignored name must not notify"
+echo "ok hook: unregistered name ignored (logged, no notification)"
 
 # 6. systemctl refuses everything: the hook still exits 0 and the profile step still ran
-reset; conf lavd; STUB_FAIL=1 hook start; STUB_FAIL=1 hook end
+reset; conf lavd; E+=(STUB_FAIL=1); hook start; hook end; unset 'E[-1]'
 grep -q start "${T}/profile-calls" || die "profile step did not run while the scheduler step failed"
-echo "ok hook: failing systemctl does not stop the profile step, exit 0"
+[ "$(wc -l < "${T}/notify-send.calls")" -eq 1 ] || die "a failing switch must notify exactly once, got: $(cat "${T}/notify-send.calls" 2>/dev/null)"
+grep -q "scheduler lavd did not start" "${T}/notify-send.calls" || die "the notification lacks the failure text: $(cat "${T}/notify-send.calls")"
+echo "ok hook: failing systemctl does not stop the profile step, exit 0, exactly one notification"
 
 # 7. ujust scheduler script: conf writer and parser, validation, --list and --help without root
 reset
-bash "${sched}" --list > "${T}/list.out" || die "--list failed"
+"${E[@]}" bash "${sched}" --list > "${T}/list.out" || die "--list failed"
 for n in rusty lavd cake none skip; do grep -qw "${n}" "${T}/list.out" || die "--list lacks ${n}"; done
-bash "${sched}" --help > /dev/null || die "--help failed"
+"${E[@]}" bash "${sched}" --help > /dev/null || die "--help failed"
 if [ "$(id -u)" != 0 ]; then
-    bash "${sched}" --gamemode lavd --yes > /dev/null || die "--gamemode lavd failed"
+    "${E[@]}" bash "${sched}" --gamemode lavd --yes > /dev/null || die "--gamemode lavd failed"
     grep -qx 'GAMEMODE_SCHED=lavd' "${DAKOTA_SCX_USER_CONF}" || die "--gamemode did not write the file"
-    bash "${sched}" --status > "${T}/status.out"; cat "${T}/status.out" >&2; grep -q "GameMode choice:   lavd" "${T}/status.out" || die "--status does not show the stored choice"
-    bash "${sched}" --gamemode bogus > /dev/null 2>&1; [ $? -eq 2 ] || die "an unknown scheduler must exit 2"
-    bash "${sched}" --boot bogus > /dev/null 2>&1; [ $? -eq 2 ] || die "an unknown boot scheduler must exit 2"
+    "${E[@]}" bash "${sched}" --status > "${T}/status.out"; cat "${T}/status.out" >&2; grep -q "GameMode choice:   lavd" "${T}/status.out" || die "--status does not show the stored choice"
+    "${E[@]}" bash "${sched}" --gamemode bogus > /dev/null 2>&1; [ $? -eq 2 ] || die "an unknown scheduler must exit 2"
+    "${E[@]}" bash "${sched}" --boot bogus > /dev/null 2>&1; [ $? -eq 2 ] || die "an unknown boot scheduler must exit 2"
     conf lavd; echo enabled > "${T}/sys/state"
     hook start; [ "$(active)" = lavd ] || die "the hook does not read the file the recipe writes"
 fi
 echo "ok scheduler.sh: list, help, writer, validation, hook reads the written file"
+
+# nothing that must stay untouched was called (no sudo, pkexec, powerprofilesctl, journalctl, gamemoded)
+[ ! -e "${T}/forbidden.calls" ] || die "a forbidden tool was called: $(cat "${T}/forbidden.calls")"
+echo "ok no forbidden tool called"
