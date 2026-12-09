@@ -27,12 +27,12 @@ COPY scripts/install-scx.sh scripts/install-extest.sh scripts/gen-schedulers.sh 
 RUN --mount=type=bind,from=binaries,target=/binaries \
     DESTDIR=/out /scripts/install-scx.sh && DESTDIR=/out /scripts/install-extest.sh && DESTDIR=/out /scripts/gen-schedulers.sh
 
-# Stage that patches copies of Dakota's own /etc files with a script (Dakota has no shell to rely on): the DefaultZone line of firewalld.conf and the YubiKey (pam_u2f) lines of /etc/pam.d/sudo and polkit-1.
+# Stage that patches copies of Dakota's own /etc files with a script (Dakota has no shell to rely on): the DefaultZone line of firewalld.conf and the YubiKey (pam_u2f) lines of /etc/pam.d/sudo and of polkit-1 (Dakota ships polkit-1 only as the vendor file /usr/lib/pam.d/polkit-1; the patched copy goes to /etc/pam.d/polkit-1, which PAM prefers)
 # The input comes from the base image at build time, so a changed upstream file is patched, not overwritten. The script fails the build when its anchor is missing.
 FROM docker.io/library/python:3-alpine AS patch
 COPY --from=base /etc/firewalld/firewalld.conf /in/firewalld.conf
 COPY --from=base /etc/pam.d/sudo /in/pam-sudo
-COPY --from=base /etc/pam.d/polkit-1 /in/pam-polkit-1
+COPY --from=base /usr/lib/pam.d/polkit-1 /in/pam-polkit-1
 COPY scripts/patch-etc.py /patch-etc.py
 RUN mkdir -p /out/etc/firewalld /out/etc/pam.d \
     && python3 /patch-etc.py firewalld-zone /in/firewalld.conf /out/etc/firewalld/firewalld.conf lax \

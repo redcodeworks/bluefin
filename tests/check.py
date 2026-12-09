@@ -350,7 +350,7 @@ _jt = _just.read_text()
 if re.search(r"\$HOME|XDG_CONFIG_HOME", _jt):
     fail("60-custom.just must use the absolute /usr/share/dakota-layers paths")
 
-# pam-u2f patch: on the base fixtures the result equals the staged .local files byte for byte (kept as tests/fixtures/pam-*.expected), idempotent, fails without the anchor
+# pam-u2f patch: on the base fixtures the result equals the staged .local files byte for byte (tests/fixtures/pam-*.expected; polkit-1.base is the real vendor file), idempotent, fails without the anchor
 for _kind, _base_f, _exp in (("sudo", "pam-sudo.base", "pam-sudo.expected"), ("polkit-1", "pam-polkit-1.base", "pam-polkit-1.expected")):
     _r, _o = _patch("pam-u2f", root / "tests/fixtures" / _base_f, _kind)
     if _r.returncode:
@@ -373,6 +373,18 @@ for _kind, _base_f, _exp in (("sudo", "pam-sudo.base", "pam-sudo.expected"), ("p
 _dr = root / "system_files/usr/lib/systemd/system/polkit-agent-helper@.service.d/10-u2f.conf"
 if not _dr.is_file() or "[Service]" not in _dr.read_text():
     fail("polkit-agent-helper@.service.d/10-u2f.conf is missing or has no [Service] section")
+
+# every `COPY --from=base` source must be a path known to exist in Dakota (tests/fixtures/base-paths.txt); a wrong one only fails the testing build
+_known = {l.strip() for l in (root / "tests/fixtures/base-paths.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
+_srcs = re.findall(r"^COPY --from=base (\S+) ", (root / "Containerfile").read_text(), re.M)
+if not _srcs:
+    fail("Containerfile: no COPY --from=base found")
+for _s in _srcs:
+    if _s not in _known:
+        fail(f"Containerfile: COPY --from=base {_s} is not in tests/fixtures/base-paths.txt (verify the path exists in Dakota first)")
+print("ok base COPY sources:", _srcs)
+if (root / "tests/fixtures/pam-polkit-1.base").stat().st_size != 155:
+    fail("tests/fixtures/pam-polkit-1.base must be Dakota's real 155-byte vendor /usr/lib/pam.d/polkit-1")
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
