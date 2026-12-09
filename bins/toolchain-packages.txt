@@ -17,3 +17,11 @@ pahole
 bpftool
 rustc
 cargo
+# gamemode daemon (gamemoded, GitHub FeralInteractive/gamemode 1.8.2): meson >= 1.3.1; the top-level meson.build requires dbus-1 and libsystemd (sd-bus provider);
+# the systemd user unit dir comes from pkg-config `systemd` (systemd-dev on Debian 13 / Ubuntu 25.04+); the daemon links inih (libinih-dev optional: upstream vendors an inih fallback wrap).
+meson
+ninja-build
+libsystemd-dev
+systemd-dev
+libdbus-1-dev
+libinih-dev
