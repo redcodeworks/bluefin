@@ -1,0 +1,11 @@
+# The final files-only image: ./out holds one directory per component plus LICENSES/, SOURCE, BUILDINFO and COMPONENTS (made by lib/assemble.sh from the
+# component trees the matrix jobs built). Same layout octarine-bins publishes. No per-build value goes into the image (it would change the digest of
+# identical content); the build is identified by its registry tags.
+FROM scratch
+COPY out/ /
+LABEL maintainer="redcodeworks/dakota-layers" \
+      org.opencontainers.image.authors="redcodeworks" \
+      org.opencontainers.image.title="dakota-bins" \
+      org.opencontainers.image.description="Prebuilt binaries for dakota-layers (sched_ext schedulers, libextest.so), built with the freedesktop SDK" \
+      org.opencontainers.image.url="https://github.com/redcodeworks/dakota-layers" \
+      org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers"

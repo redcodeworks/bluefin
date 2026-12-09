@@ -34,6 +34,48 @@ if "!cancelled()" not in _cond or "needs.build.result" not in _cond:
 else:
     print("ok sign condition:", _cond)
 
+# bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
+_bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
+for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.result"), ("sign", "needs.assemble.result")):
+    _c = str(_bins[_job].get("if", ""))
+    if "!cancelled()" not in _c or _need not in _c:
+        fail(f"bins.yml: job {_job} needs `!cancelled()` and `{_need}` in its `if`, got {_c!r}")
+    else:
+        print(f"ok bins.yml {_job} condition")
+if str(_bins["bins"].get("if", "")).strip() != "always()":
+    fail("bins.yml: the aggregate job `bins` must run with `if: always()`")
+
+# bins/: the builder is pinned by digest, every component of components.tsv has a stage and a directory, scripts parse
+_benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
+if not re.search(r"@sha256:[0-9a-f]{64}$", _benv.get("BUILDER", "")):
+    fail("bins/builder.env: BUILDER must be pinned by digest")
+if not re.fullmatch(r"\d+\.\d+", _benv.get("MAX_GLIBC", "")):
+    fail("bins/builder.env: MAX_GLIBC missing")
+_bcf = (root / "bins/Containerfile").read_text()
+_comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
+if not _comps:
+    fail("bins/components.tsv lists no component")
+for _c in _comps:
+    if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
+        fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
+for _f in sorted((root / "bins").rglob("*.sh")):
+    _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_f.relative_to(root)}: {_r.stderr.strip()}")
+if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
+    fail("bins/dakota-bins.pub is not a public key")
+if not _benv.get("BUILDER", "").startswith("docker.io/library/ubuntu:26.04@sha256:"):
+    fail("bins/builder.env: BUILDER must be docker.io/library/ubuntu:26.04 pinned by digest")
+_pk = [l.strip() for l in (root / "bins/toolchain-packages.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
+for _need in ("clang-22", "libbpf-dev", "rustc", "cargo"):
+    if _need not in _pk:
+        fail(f"bins/toolchain-packages.txt lacks {_need}")
+if "BPF_CLANG=clang-22" not in _bcf or "check-bpf-clang.sh" not in _bcf:
+    fail("bins/Containerfile: the scx stage must set BPF_CLANG=clang-22 and run check-bpf-clang.sh")
+if re.search(r"flatpak|LLVM_URL", _bcf):
+    fail("bins/Containerfile: no flatpak or LLVM tarball any more (Ubuntu builder)")
+print("ok bins:", _comps)
+
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
     try:
