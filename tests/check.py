@@ -303,6 +303,40 @@ if not (root / "system_files/usr/lib/firewalld/zones/lax.xml").is_file() or not 
 import xml.dom.minidom
 xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml"))
 
+# ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our five recipes, none colliding with Dakota's, scripts parse, no /home paths
+_just = root / "system_files/usr/share/ublue-os/just/60-custom.just"
+_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy"}
+_dakota = {"benchmark", "bios", "bios-info", "bluefin-apps", "bluefin-cli", "changelogs", "check-anticheat", "clean-system", "confirm", "device-info", "devmode", "dx-group",
+           "enroll-secure-boot-key", "file-issue", "flutter", "kargs", "manage-virtualization", "mount-drive", "rebase-helper", "report", "reseal-tpm-unlock",
+           "secure-boot-status", "setup-virtualization", "update", "verify"}
+_dprefix = ("install-dev-", "logs-", "toggle-", "uninstall-dev-apps")
+for _n in sorted(_ours):
+    if _n in _dakota or _n.startswith(_dprefix):
+        fail(f"ujust recipe {_n} collides with a Dakota recipe")
+_rj = subprocess.run(["just", "--justfile", str(_just), "--summary"], capture_output=True, text=True)
+if _rj.returncode:
+    fail(f"just --summary: {_rj.stderr.strip()}")
+elif set(_rj.stdout.split()) != _ours or len(_rj.stdout.split()) != len(_ours):
+    fail(f"60-custom.just must list exactly {sorted(_ours)}, got {_rj.stdout.split()}")
+else:
+    print("ok just --summary:", _rj.stdout.strip())
+_sh = sorted((root / "system_files/usr/share/dakota-layers/lib").glob("*.sh"))
+if len(_sh) != 6:
+    fail(f"expected 6 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
+for _f in _sh:
+    _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_f.name}: {_r.stderr.strip()}")
+    else:
+        print("ok bash -n:", _f.name)
+for _f in _sh + [_just] + sorted((root / "system_files/usr/share/dakota-layers/udev").glob("*.devices")):
+    _t = _f.read_text()
+    if re.search(r"/home/|\.config/ujust", _t):
+        fail(f"{_f.name}: hard-coded /home or ~/.config/ujust path")
+_jt = _just.read_text()
+if re.search(r"\$HOME|XDG_CONFIG_HOME", _jt):
+    fail("60-custom.just must use the absolute /usr/share/dakota-layers paths")
+
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
 if not m or m.group(1) != "ghcr.io/projectbluefin/dakota:stable":
