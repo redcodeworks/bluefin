@@ -68,3 +68,12 @@ gamemode-setup *args:
     getent group gamemode > /dev/null || sudo systemd-sysusers || { echo "The group gamemode does not exist and systemd-sysusers failed." >&2; exit 1; }
     sudo usermod -aG gamemode "$USER" || { echo "Failed. Run it yourself: sudo usermod -aG gamemode $USER" >&2; exit 1; }
     echo "Done. Log out and in again. Undo: sudo gpasswd -d $USER gamemode"
+
+# Choose a sched_ext CPU scheduler: at boot and while GameMode runs (--help)
+[group('Setup')]
+[positional-arguments]
+scheduler *args:
+    #!/usr/bin/env bash
+    d=/usr/share/dakota-layers
+    export OCTARINE_MENU_LIB="$d/lib/menu.sh"
+    exec bash "$d/lib/scheduler.sh" "$@"
