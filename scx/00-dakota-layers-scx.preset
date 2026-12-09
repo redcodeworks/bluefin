@@ -1,0 +1,2 @@
+# Every scheduler ships disabled; nothing enables one yet, `systemctl start scx@<name>` starts one by hand.
+disable scx@*.service

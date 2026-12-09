@@ -25,6 +25,25 @@ jobs:
         run: python3 -c 'import yaml' 2>/dev/null || sudo apt-get install -y python3-yaml
       - name: Syntax checks (workflows, scripts, policy rule, kargs.d, base image)
         run: python3 -I tests/check.py
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Verify the pinned octarine-bins image with its own key
+        run: |
+          digest=$(sed -n 's/^ARG BINS_DIGEST=//p' Containerfile)
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::BINS_DIGEST in the Containerfile is missing or malformed"; exit 1; }
+          ref="ghcr.io/redcodeworks/octarine-bins@${digest}"
+          cosign verify --key keys/octarine-bins.pub "${ref}" > /dev/null || { echo "::error::the signature of ${ref} does not verify with keys/octarine-bins.pub"; exit 1; }
+          echo "octarine-bins pinned: ${ref} (signature valid)"
+      - name: Build the scx stage and check its files (no Dakota image is built)
+        run: |
+          podman build --target scx -t scx-stage .
+          c=$(podman create scx-stage)
+          mkdir /tmp/scx-tree
+          podman cp "${c}:/out/." /tmp/scx-tree
+          podman rm "${c}" > /dev/null
+          python3 -I tests/check_scx_tree.py /tmp/scx-tree
 
   secrets:
     name: secrets

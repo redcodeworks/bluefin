@@ -6,6 +6,14 @@ Built by GitHub Actions: changes go through the `testing` branch (fast checks on
 there) and a pull request from `testing` into `main` publishes the same, already signed image as `latest` plus a date tag
 (`ghcr.io/redcodeworks/dakota-layers`); a daily 10:05 UTC rebuild picks up new Dakota builds. The repo and the package are public.
 
+## sched_ext schedulers (off by default)
+
+The image carries the `scx_*` schedulers from [octarine-bins](https://github.com/redcodeworks/octarine-bins) (GPL-2.0; license texts
+in `/usr/share/licenses/dakota-layers-scx`) and a `scx@<name>.service` template unit, but enables and starts nothing. To try one by hand
+(members of `wheel` need no password for `start` and `stop`): `systemctl start scx@rusty.service`, `cat /sys/kernel/sched_ext/root/ops`,
+`systemctl stop scx@rusty.service` to go back to the kernel's default scheduler. Whether the schedulers load on Dakota's kernel is not
+verified yet.
+
 ## Which revision am I running?
 
 The image carries its own label with the full commit SHA of this repo it was built from; the upstream Dakota labels
