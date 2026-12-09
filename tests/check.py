@@ -73,6 +73,8 @@ for f in files:
     k = d.get("kargs")
     if not isinstance(k, list) or not k or not all(isinstance(x, str) for x in k) or set(d) - {"kargs", "match-architectures"}:
         fail(f"{f.name}: expected top-level `kargs = [\"a=b\"]` (not `[kargs] append`), got {d}")
+    elif any(re.search(r"\s", x) for x in k):
+        fail(f"{f.name}: a karg contains whitespace: {k}")
     else:
         print("ok kargs:", f.name, k)
 
