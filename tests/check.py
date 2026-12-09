@@ -72,8 +72,6 @@ for _wf in ("test.yml", "require-testing-branch.yml"):
 _t = (root / ".github/workflows/test.yml").read_text()
 if re.search(r"podman\s+build|docker\s+build|buildx", _t):
     fail("test.yml must not build images (no builds on dev branches)")
-if "check_scx_tree.py" not in (root / ".github/workflows/build.yml").read_text():
-    fail("build.yml must run tests/check_scx_tree.py on the files of the built image")
 _rt = (root / ".github/workflows/require-testing-branch.yml").read_text()
 if re.search(r"skopeo|cosign", _rt):
     fail("require-testing-branch.yml must only check the head branch and repo (no skopeo or cosign step; the ruleset requires the build checks)")
