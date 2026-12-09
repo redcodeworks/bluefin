@@ -56,11 +56,11 @@ environment or secrets (the hub does).
 
 ## Unverified (only a boot or a CI run proves it)
 BBR autoload when sysctl sets it (module); the schedulers loading on Dakota's kernel (`CONFIG_SCHED_CLASS_EXT`, `/sys/kernel/sched_ext`, API version, `/usr/lib/modules/<release>/config` for libbpf);
-memlock through the PAM stack of graphical sessions; whether `/usr/bin/{unshare,mount,env,sh}` exist as `scx-run` expects; the dakota-bins build pieces listed in PR #12 (llvm23 clang with scx, extest i686).
+memlock through the PAM stack of graphical sessions; whether `/usr/bin/{unshare,mount,env,sh}` exist as `scx-run` expects; the dakota-bins build pieces listed in PR #12 (whether the SDK's clang can build scx's BPF code).
 
 ## bins/ (dakota-bins)
 Separate signed files-only image `ghcr.io/redcodeworks/dakota-bins` (own key: public `bins/dakota-bins.pub`, secret `BINS_SIGNING_SECRET`), same layout as octarine-bins (`/COMPONENTS`, `/scx`, `/extest`, LICENSES,
-SOURCE, BUILDINFO), so `scripts/install-scx.sh` works on both. Components v1: scx and extest (not Ghostty, not gamemode yet). `bins/Containerfile` has one stage per component on the SDK builder
+SOURCE, BUILDINFO), so `scripts/install-scx.sh` works on both. Components v1: scx and extest (not Ghostty, not gamemode yet). extest is x86_64 only: `libextest.so` at `/extest/lib64/` and the same file at `/extest/lib/x86_64-linux-gnu/` (Dakota's loader `$LIB`); 32-bit was dropped on 2026-12-09 because Steam's client is 64-bit, so the i386 SDK extensions are not installed. `bins/Containerfile` has one stage per component on the SDK builder
 (pinned by digest in `bins/builder.env`, with `MAX_GLIBC=2.44`); `bins/Containerfile.image` is the final FROM scratch image; `bins/lib/*.sh`, `bins/<component>/{build.sh,upstream.env}` come from octarine-bins.
 Pipeline in `bins.yml`: `plan` (matrix from `components.tsv`, skip when the `inputs-<hash>` tag is the signed `testing`), `build` matrix (one job per component, artifacts), `assemble` (checks, push on testing),
 `sign`, `promote` (main retags `latest`), aggregate `bins` (`if: always()`, not in any ruleset). PRs build and assemble without push or sign. The package is private after the first push: Kevin makes it public.
