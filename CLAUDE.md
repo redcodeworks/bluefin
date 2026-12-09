@@ -67,7 +67,7 @@ Pipeline in `bins.yml`: `plan` (matrix from `components.tsv`, skip when the `inp
 The main image still consumes octarine-bins; swapping its pin to dakota-bins is a later layer once a first `:testing` dakota-bins exists.
 
 ## builder/ (dakota-builder)
-`ghcr.io/redcodeworks/dakota-builder`: the digest-pinned freedesktop SDK 26.08 base (`BUILDER` in `bins/builder.env`) plus the extensions rust-stable, llvm23, Compat.i386 and toolchain-i386, installed ONCE
+`ghcr.io/redcodeworks/dakota-builder`: the digest-pinned freedesktop SDK 26.08 base (`BUILDER` in `bins/builder.env`) plus the extensions rust-stable and llvm23 (the i386 ones were dropped on 2026-12-09 with 32-bit), installed ONCE
 with `flatpak install` (the `//26.08` refs float, so doing it in every job would break "builds only when pins change"); the exact refs and commits are in `/usr/share/dakota-builder/extensions.txt` and an OCI label.
 `.github/workflows/builder.yml`: PRs build without push; testing pushes that change `builder/**` or `bins/builder.env` push `<date>-<sha>`, then `sign` (environment `signing`, `BINS_SIGNING_SECRET`,
 `bins/dakota-bins.pub`) signs and moves `:testing`; dispatch always builds; no cron. The matrix builds of `bins/Containerfile` still install the extensions themselves: switching them to this image by digest

@@ -62,7 +62,7 @@ jobs:
       - name: Check the toolchain runs in the built image
         run: |
           set -euo pipefail
-          for cmd in "cargo --version" "rustc --version" "clang --version" "clang --print-targets" "i686-unknown-linux-gnu-gcc --version" "ldd --version"; do
+          for cmd in "cargo --version" "rustc --version" "clang --version" "clang --print-targets" "ldd --version"; do
             echo "+ ${cmd}"
             podman run --rm --entrypoint '["/bin/sh","-c"]' "${IMAGE}:build" "${cmd} | head -20"
           done

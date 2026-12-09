@@ -8,19 +8,14 @@ FROM ${BUILDER_BASE}
 ARG BASE_DIGEST=unknown
 RUN flatpak install -y --noninteractive flathub \
         org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm23//26.08 \
-        org.freedesktop.Sdk.Compat.i386//26.08 org.freedesktop.Sdk.Extension.toolchain-i386//26.08 \
     && rt=/var/lib/flatpak/runtime \
     && mkdir -p /usr/lib/sdk /usr/share/dakota-builder \
     && ln -s ${rt}/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08/active/files /usr/lib/sdk/rust-stable \
     && ln -s ${rt}/org.freedesktop.Sdk.Extension.llvm23/x86_64/26.08/active/files /usr/lib/sdk/llvm23 \
-    && ln -s ${rt}/org.freedesktop.Sdk.Extension.toolchain-i386/x86_64/26.08/active/files /usr/lib/sdk/toolchain-i386 \
-    && ln -s ${rt}/org.freedesktop.Sdk.Compat.i386/x86_64/26.08/active/files /usr/lib/i386-linux-gnu \
     && { echo "# base ${BASE_DIGEST}"; flatpak list --runtime --columns=application,branch,commit; } > /usr/share/dakota-builder/extensions.txt \
     && cat /usr/share/dakota-builder/extensions.txt
-ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin:/usr/lib/sdk/toolchain-i386/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# the 32-bit target of extest: Rust's linker is the SDK's i686 gcc
-ENV CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER=i686-unknown-linux-gnu-gcc
+ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 LABEL org.opencontainers.image.title="dakota-builder" \
-      org.opencontainers.image.description="freedesktop SDK 26.08 with the Rust, LLVM and i386 extensions for the dakota-bins builds" \
+      org.opencontainers.image.description="freedesktop SDK 26.08 with the Rust and LLVM extensions for the dakota-bins builds" \
       org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers" \
       io.redcodeworks.dakota-builder.base="${BASE_DIGEST}"
