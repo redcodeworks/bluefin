@@ -1,0 +1,16 @@
+name: Dakota binaries image
+on:
+  pull_request:
+    branches: [testing]
+    paths: ['bins/**', '.github/workflows/bins.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Probe the SDK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - run: podman build --no-cache -f bins/Containerfile.probe bins 2>&1 | tail -250

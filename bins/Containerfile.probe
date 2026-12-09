@@ -1,0 +1,7 @@
+FROM ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:4af4be9319276c61228212d1c712c8492e8825def18db7bdd5a88af51bb78e60 AS probe
+RUN cat /etc/os-release | head -3; which git bwrap flatpak podman; flatpak --version; id
+RUN flatpak install -y --noninteractive flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Compat.i386//26.08 org.freedesktop.Sdk.Extension.toolchain-i386//26.08 2>&1 | tail -30
+RUN flatpak list --runtime --columns=ref,active,installation; ls /var/lib/flatpak/runtime/*/x86_64/26.08/ /var/lib/flatpak/runtime/*/*/26.08/ 2>&1 | head -40
+RUN d=$(readlink -f /var/lib/flatpak/runtime/org.freedesktop.Sdk/x86_64/26.08/active); echo $d; ls $d $d/files; du -sh $d/files; for t in gcc cc cargo clang git make pkg-config bpftool ld objdump; do echo -n "$t: "; ls $d/files/bin/$t $d/files/usr/bin/$t 2>&1 | head -1; done
+RUN d=$(readlink -f /var/lib/flatpak/runtime/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08/active); ls $d/files $d/files/bin; $d/files/bin/cargo --version 2>&1 || true
+RUN echo --- bwrap; flatpak run --devel --command=sh org.freedesktop.Sdk//26.08 -c 'gcc --version | head -1; which cargo clang git' 2>&1 | tail -5; echo bwrap-rc=$?
