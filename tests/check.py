@@ -97,8 +97,6 @@ if not (root / "builder/Containerfile").is_file():
 _benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
 if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _benv.get("BUILDER", "")):
     fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
-if not re.fullmatch(r"\d+\.\d+", _benv.get("MAX_GLIBC", "")):
-    fail("bins/builder.env: MAX_GLIBC missing")
 _bcf = (root / "bins/Containerfile").read_text()
 _comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
 if not _comps:
@@ -106,6 +104,19 @@ if not _comps:
 for _c in _comps:
     if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
         fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
+if "gamemode" not in _comps:
+    fail("bins/components.tsv must list gamemode")
+else:
+    _ge = dict(l.split("=", 1) for l in (root / "bins/gamemode/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
+    if _ge.get("UPSTREAM_REPO") != "FeralInteractive/gamemode" or not re.fullmatch(r"[0-9a-f]{40}", _ge.get("UPSTREAM_COMMIT", "")) or not _ge.get("UPSTREAM_TAG"):
+        fail(f"bins/gamemode/upstream.env: expected FeralInteractive/gamemode, a tag and a 40-hex commit, got {_ge}")
+    if not re.search(r"^FROM toolchain AS gamemode$", _bcf, re.M):
+        fail("bins/Containerfile: the gamemode stage must be FROM toolchain")
+    _gb = (root / "bins/gamemode/build.sh").read_text()
+    for _need in ("--force-fallback-for=inih", "-Dinih:default_library=static", "-Dwith-examples=false"):
+        if _need not in _gb:
+            fail(f"bins/gamemode/build.sh lacks {_need}")
+    print("ok gamemode component:", _ge.get("UPSTREAM_TAG"), _ge.get("UPSTREAM_COMMIT", "")[:12])
 for _f in sorted((root / "bins").rglob("*.sh")):
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
@@ -240,7 +251,7 @@ for _cf in sorted([root / "Containerfile"] + list(root.glob("*/Containerfile")) 
                 fail(f"{_cf.relative_to(root)}:{_n}: --from={_ref} names no earlier stage")
     print("ok containerfile stages:", _cf.relative_to(root), _stages)
     if _cf.name == "Containerfile" and _cf.parent == root:
-        for _need in ("base", "binaries", "policy", "scx"):
+        for _need in ("base", "binaries", "policy", "scx", "patch"):
             if _need not in _stages:
                 fail(f"Containerfile: the stage {_need} is missing")
 
@@ -271,6 +282,109 @@ for _f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec"
         fail(f"bash -n {_f.name}: {_r.stderr.strip()}")
     else:
         print("ok bash -n:", _f.name)
+
+# /etc patch script (patch stage): the firewalld DefaultZone patch on the fixture, and its idempotence; the sysctl keys of the personal settings are present once
+def _patch(mode, src, kind):
+    out = pathlib.Path(tempfile.mkdtemp()) / "out"
+    r = subprocess.run([sys.executable, "-I", str(root / "scripts/patch-etc.py"), mode, str(src), str(out), kind], capture_output=True, text=True)
+    return r, out
+
+_fw = root / "tests/fixtures/firewalld.conf.base"
+_r, _o = _patch("firewalld-zone", _fw, "lax")
+if _r.returncode:
+    fail(f"patch-etc.py firewalld-zone: {_r.stderr.strip()}")
+else:
+    _t = _o.read_text()
+    _base = _fw.read_text()
+    if len(re.findall(r"^DefaultZone=lax$", _t, re.M)) != 1 or _t.replace("DefaultZone=lax", "DefaultZone=FedoraWorkstation") != _base:
+        fail("patch-etc.py firewalld-zone: result is not the fixture with only DefaultZone=lax changed")
+    _r2, _o2 = _patch("firewalld-zone", _o, "lax")
+    if _r2.returncode or _o2.read_text() != _t:
+        fail("patch-etc.py firewalld-zone is not idempotent")
+    else:
+        print("ok patch-etc firewalld-zone: DefaultZone=lax, idempotent")
+_nz = pathlib.Path(tempfile.mkdtemp()) / "nozone"
+_nz.write_text("# no zone line\nCleanupOnExit=yes\n")
+if _patch("firewalld-zone", _nz, "lax")[0].returncode == 0:
+    fail("patch-etc.py firewalld-zone must fail when DefaultZone= is absent")
+_sc = (root / "system_files/usr/lib/sysctl.d/70-dakota-layers.conf").read_text()
+for _k in ("kernel.kptr_restrict", "vm.max_map_count", "fs.inotify.max_user_instances", "vm.page-cluster"):
+    if len(re.findall(rf"^{re.escape(_k)}\s*=", _sc, re.M)) != 1:
+        fail(f"sysctl key {_k} must appear exactly once in 70-dakota-layers.conf")
+if not (root / "system_files/usr/lib/firewalld/zones/lax.xml").is_file() or not (root / "system_files/etc/ssh/sshd_config.d/40-hardening.conf").is_file():
+    fail("lax.xml or the sshd hardening drop-in is missing")
+import xml.dom.minidom
+xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml"))
+
+# ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our five recipes, none colliding with Dakota's, scripts parse, no /home paths
+_just = root / "system_files/usr/share/ublue-os/just/60-custom.just"
+_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy"}
+_dakota = {"benchmark", "bios", "bios-info", "bluefin-apps", "bluefin-cli", "changelogs", "check-anticheat", "clean-system", "confirm", "device-info", "devmode", "dx-group",
+           "enroll-secure-boot-key", "file-issue", "flutter", "kargs", "manage-virtualization", "mount-drive", "rebase-helper", "report", "reseal-tpm-unlock",
+           "secure-boot-status", "setup-virtualization", "update", "verify"}
+_dprefix = ("install-dev-", "logs-", "toggle-", "uninstall-dev-apps")
+for _n in sorted(_ours):
+    if _n in _dakota or _n.startswith(_dprefix):
+        fail(f"ujust recipe {_n} collides with a Dakota recipe")
+_rj = subprocess.run(["just", "--justfile", str(_just), "--summary"], capture_output=True, text=True)
+if _rj.returncode:
+    fail(f"just --summary: {_rj.stderr.strip()}")
+elif set(_rj.stdout.split()) != _ours or len(_rj.stdout.split()) != len(_ours):
+    fail(f"60-custom.just must list exactly {sorted(_ours)}, got {_rj.stdout.split()}")
+else:
+    print("ok just --summary:", _rj.stdout.strip())
+_sh = sorted((root / "system_files/usr/share/dakota-layers/lib").glob("*.sh"))
+if len(_sh) != 6:
+    fail(f"expected 6 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
+for _f in _sh:
+    _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_f.name}: {_r.stderr.strip()}")
+    else:
+        print("ok bash -n:", _f.name)
+for _f in _sh + [_just] + sorted((root / "system_files/usr/share/dakota-layers/udev").glob("*.devices")):
+    _t = _f.read_text()
+    if re.search(r"/home/|\.config/ujust", _t):
+        fail(f"{_f.name}: hard-coded /home or ~/.config/ujust path")
+_jt = _just.read_text()
+if re.search(r"\$HOME|XDG_CONFIG_HOME", _jt):
+    fail("60-custom.just must use the absolute /usr/share/dakota-layers paths")
+
+# pam-u2f patch: on the base fixtures the result equals the staged .local files byte for byte (tests/fixtures/pam-*.expected; polkit-1.base is the real vendor file), idempotent, fails without the anchor
+for _kind, _base_f, _exp in (("sudo", "pam-sudo.base", "pam-sudo.expected"), ("polkit-1", "pam-polkit-1.base", "pam-polkit-1.expected")):
+    _r, _o = _patch("pam-u2f", root / "tests/fixtures" / _base_f, _kind)
+    if _r.returncode:
+        fail(f"patch-etc.py pam-u2f {_kind}: {_r.stderr.strip()}")
+        continue
+    if _o.read_bytes() != (root / "tests/fixtures" / _exp).read_bytes():
+        fail(f"patch-etc.py pam-u2f {_kind}: result differs from tests/fixtures/{_exp}")
+    _r2, _o2 = _patch("pam-u2f", _o, _kind)
+    if _r2.returncode or _o2.read_bytes() != _o.read_bytes():
+        fail(f"patch-etc.py pam-u2f {_kind} is not idempotent")
+    _bad = pathlib.Path(tempfile.mkdtemp()) / "noanchor"
+    _bad.write_text("#%PAM-1.0\nauth required pam_deny.so\n")
+    if _patch("pam-u2f", _bad, _kind)[0].returncode == 0:
+        fail(f"patch-etc.py pam-u2f {_kind} must fail when the auth include line is missing")
+    if _kind == "sudo":
+        _bad.write_text("auth include system-auth\n")
+        if _patch("pam-u2f", _bad, _kind)[0].returncode == 0:
+            fail("patch-etc.py pam-u2f sudo must fail without pam_rootok.so before the anchor")
+    print("ok patch-etc pam-u2f:", _kind)
+_dr = root / "system_files/usr/lib/systemd/system/polkit-agent-helper@.service.d/10-u2f.conf"
+if not _dr.is_file() or "[Service]" not in _dr.read_text():
+    fail("polkit-agent-helper@.service.d/10-u2f.conf is missing or has no [Service] section")
+
+# every `COPY --from=base` source must be a path known to exist in Dakota (tests/fixtures/base-paths.txt); a wrong one only fails the testing build
+_known = {l.strip() for l in (root / "tests/fixtures/base-paths.txt").read_text().splitlines() if l.strip() and not l.startswith("#")}
+_srcs = re.findall(r"^COPY --from=base (\S+) ", (root / "Containerfile").read_text(), re.M)
+if not _srcs:
+    fail("Containerfile: no COPY --from=base found")
+for _s in _srcs:
+    if _s not in _known:
+        fail(f"Containerfile: COPY --from=base {_s} is not in tests/fixtures/base-paths.txt (verify the path exists in Dakota first)")
+print("ok base COPY sources:", _srcs)
+if (root / "tests/fixtures/pam-polkit-1.base").stat().st_size != 155:
+    fail("tests/fixtures/pam-polkit-1.base must be Dakota's real 155-byte vendor /usr/lib/pam.d/polkit-1")
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)

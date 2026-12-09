@@ -23,6 +23,7 @@ What you get on top of Dakota:
 
 - Kernel arguments for AMD machines (`iommu=pt`, and the amdgpu overdrive bit for tools such as LACT).
 - A few sysctl defaults: BBR congestion control, MTU probing, IPv6 privacy addresses, memory overcommit and Magic SysRq on.
+- My own system hardening (firewall zone, SSH settings) and, in later releases, my `ujust` recipes and YubiKey prompts for sudo.
 - A larger locked-memory limit for members of the `wheel` group (games and emulators).
 - The sched_ext CPU schedulers (`scx_*`) and the extest library (`libextest.so`, for Steam Input on Wayland, only when you point `LD_PRELOAD` at it), installed but off. Try one with `sudo systemctl start scx@rusty.service` (any name in
   `/usr/share/dakota-layers/schedulers.tsv`, without the `scx_` prefix), look at `cat /sys/kernel/sched_ext/root/ops`, and go back

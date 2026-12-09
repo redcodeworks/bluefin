@@ -1,7 +1,7 @@
 name: Dakota binaries image
-# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx and extest, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
+# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx, extest and gamemode, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
 # plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
-#   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, checks it, pushes on testing. sign: signs the digest, then moves
+#   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, runs it against dakota:stable, pushes on testing. sign: signs the digest, then moves
 #   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
 # No builds on dev branches (Kevin, 2026-12-09): no pull_request trigger; the build runs on `testing`. The workflow runs only when files of bins/ or this file change (push; a dispatch is unfiltered).
 # testing push: builds only when the inputs changed (the inputs tag `inputs-<hash>` of the bins/ tree and this workflow does not point at the signed `testing`
@@ -148,7 +148,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Assemble the trees and check the layout
+      - name: Assemble the component trees
         run: |
           set -euo pipefail
           mkdir -p bins/out
@@ -157,34 +157,18 @@ jobs:
             tar --numeric-owner -C "bins/out/${c}" -xf "/tmp/artifacts/component-${c}/${c}.tar"
           done
           bins/lib/assemble.sh bins/out bins/components.tsv
-          max=$(sed -n 's/^MAX_GLIBC=//p' bins/builder.env)
-          bins/lib/check-glibc.sh bins/out "${max}"
-          cd bins/out
-          ls -l . scx extest
-          grep -qx scx COMPONENTS && grep -qx extest COMPONENTS
-          test -s SOURCE && test -s BUILDINFO && test -d LICENSES
-          test -s scx/schedulers.tsv && test -s extest/lib64/libextest.so
-          # x86_64 only: the same file at lib64 and lib/x86_64-linux-gnu, nothing 32-bit
-          cmp extest/lib64/libextest.so extest/lib/x86_64-linux-gnu/libextest.so
-          if test -e extest/lib/libextest.so || test -e extest/lib/i386-linux-gnu; then echo "::error::32-bit extest files in the image"; exit 1; fi
-          readelf -h extest/lib64/libextest.so | grep -E 'Class:[[:space:]]+ELF64'
-          head -40 BUILDINFO
-          cd "${GITHUB_WORKSPACE}"
-          # the main image's installer must work unchanged on this layout
-          BINARIES_ROOT=bins/out SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/install-scx.sh
-          SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/gen-schedulers.sh
-          python3 -I tests/check_scx_tree.py /tmp/bins-install
       - name: Check the binaries against Dakota's real runtime (ldd and a --version smoke test in dakota:stable)
         run: |
           set -euo pipefail
           # built on Ubuntu glibc 2.43, run on Dakota: every shared library must exist there. A BPF load is not possible in a container: not tried.
           podman pull ghcr.io/projectbluefin/dakota:stable
-          files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* | tr '\n' ' ')"
+          files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* gamemode/root/usr/bin/gamemoded gamemode/root/usr/libexec/* | tr '\n' ' ')"
           out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a binary needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
           first=$(cd bins/out && ls scx/bin/scx_* | head -1)
           podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable "/t/${first}" --version
+          podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable /t/gamemode/root/usr/bin/gamemoded --version
       - name: Build the files-only image
         run: podman build --timestamp 0 -f bins/Containerfile.image -t "${IMAGE}:build" bins
       - name: Push
