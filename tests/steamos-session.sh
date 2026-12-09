@@ -64,12 +64,13 @@ die() { echo "FAIL: $*" >&2; exit 1; }
 reset() { rm -f "${T}/box.calls" "${T}/box.precheck" "${T}/box.shutdown" "${T}/logger.calls" "${T}/systemctl.calls" "${T}/user.calls" "${T}/kill.calls" "${T}/ops-during" "${T}/xdg/"* "${T}/userenv/"* "${T}/enabled/"* "${T}/alive"
     : > "${T}/sys/root/ops"; rm -f "${T}/run/"*; rm -rf "${T}/drm/"* "${T}/home/.local"; }
 session() { "${E[@]}" "$@" "${lib}/steamos-session" 2> "${T}/session.err"; }
+bus='if [ ! -S /run/dbus/system_bus_socket ] && [ -S /run/host/run/dbus/system_bus_socket ]; then export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/host/run/dbus/system_bus_socket; fi; '
 prep='{ [ ! -x /usr/local/bin/steambox-x11-fix ] || sudo -n /usr/local/bin/steambox-x11-fix; }; sudo -n hostname "$(cat /run/host/etc/hostname)" 2>/dev/null || true; '
 
 # 1. default case: the exact composed command, FSR upscaler, no scheduler step, run file gone afterwards
 reset
 session || die "the session wrapper failed in the default case"
-want="enter -n steambox -- sh -c ${prep}exec gamescope --backend drm -F fsr -e -- env PROTON_ENABLE_WAYLAND=0 steam -steamos3 -gamepadui"
+want="enter -n steambox -- sh -c ${prep}${bus}exec env LIBSEAT_BACKEND=logind gamescope --backend drm -F fsr -e -- env PROTON_ENABLE_WAYLAND=0 steam -steamos3 -gamepadui"
 [ "$(cat "${T}/box.calls")" = "${want}" ] || die "default command differs:
 $(cat "${T}/box.calls")
 want:
@@ -84,7 +85,7 @@ reset
 printf 'SCREEN_WIDTH=5120\nexport SCREEN_HEIGHT="2160"\nREFRESH_RATE=120\nADAPTIVE_SYNC=1\nOUTPUT_CONNECTOR=DP-1\nUNKNOWN=1\n' > "${T}/userenv/10-steamos-session.conf"
 mkdir -p "${T}/drm/card0/device" "${T}/home/.local/lib/extest/lib64"; echo 0x1002 > "${T}/drm/card0/device/vendor"; : > "${T}/home/.local/lib/extest/lib64/libextest.so"
 session || die "the wrapper failed with a settings file"
-want="enter -n steambox -- sh -c ${prep}exec gamescope --backend drm --prefer-output DP-1 -W 5120 -H 2160 -r 120 -F fsr --adaptive-sync -e -- env PROTON_ENABLE_WAYLAND=0 PROTON_FSR4_UPGRADE=1 LD_PRELOAD=${T}/home/.local/lib/extest/lib64/libextest.so steam -steamos3 -gamepadui"
+want="enter -n steambox -- sh -c ${prep}${bus}exec env LIBSEAT_BACKEND=logind gamescope --backend drm --prefer-output DP-1 -W 5120 -H 2160 -r 120 -F fsr --adaptive-sync -e -- env PROTON_ENABLE_WAYLAND=0 PROTON_FSR4_UPGRADE=1 LD_PRELOAD=${T}/home/.local/lib/extest/lib64/libextest.so steam -steamos3 -gamepadui"
 [ "$(cat "${T}/box.calls")" = "${want}" ] || die "settings-file command differs:
 $(cat "${T}/box.calls")
 want:
@@ -99,6 +100,44 @@ grep -q "ignoring SCREEN_WIDTH='abc'" "${T}/logger.calls" || die "the invalid wi
 grep -q "ignoring OUTPUT_CONNECTOR" "${T}/logger.calls" || die "the invalid connector was not logged"
 grep -q -- '-r 120' "${T}/box.calls" && ! grep -q -- '-W' "${T}/box.calls" && ! grep -q 'prefer-output' "${T}/box.calls" || die "invalid values reached the command: $(cat "${T}/box.calls")"
 echo "ok session: invalid values ignored and logged"
+
+# 3b. the seat variables of this GDM session are passed (only the set and valid ones), a malformed one is logged and left out
+reset
+session XDG_SESSION_ID=c2 XDG_SEAT=seat0 XDG_VTNR=1 XDG_SESSION_TYPE=wayland || die "the wrapper failed with seat variables"
+grep -q 'exec env LIBSEAT_BACKEND=logind XDG_SESSION_ID=c2 XDG_SEAT=seat0 XDG_VTNR=1 XDG_SESSION_TYPE=wayland gamescope' "${T}/box.calls" || die "the seat variables are not in the command: $(cat "${T}/box.calls")"
+reset
+session XDG_SESSION_ID=c2 XDG_SEAT='seat0;rm' XDG_VTNR=x || die "the wrapper failed with malformed seat variables"
+grep -q "ignoring XDG_SEAT='seat0;rm'" "${T}/logger.calls" && grep -q "ignoring XDG_VTNR='x'" "${T}/logger.calls" || die "malformed seat variables were not logged"
+grep -q 'XDG_SESSION_ID=c2 gamescope' "${T}/box.calls" && ! grep -q 'XDG_SEAT\|XDG_VTNR' "${T}/box.calls" || die "a malformed or unset seat variable reached the command: $(cat "${T}/box.calls")"
+echo "ok session: seat variables passed, unset ones omitted, malformed ones logged and left out"
+
+# 3c. what the box command really does: run the composed string with stub gamescope/sudo and a fake box root (host system bus present, none of the box's own, then both)
+reset
+mkdir -p "${T}/bin2" "${T}/fakeroot"
+printf '#!/bin/bash\nfor v in DBUS_SYSTEM_BUS_ADDRESS LIBSEAT_BACKEND XDG_SEAT XDG_SESSION_ID; do [ -z "${!v+x}" ] || echo "$v=${!v}"; done > "%s/gs-env"\n' "${T}" > "${T}/bin2/gamescope"
+printf '#!/bin/sh\nexit 1\n' > "${T}/bin2/sudo"; chmod +x "${T}/bin2/"*
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "${T}/fakeroot/host-bus"
+sed -i 's|^echo "\$\*" >> "\${T}/box.calls"|[ -z "${STUB_RUN_INNER:-}" ] \|\| { rm -f "${T}/gs-env"; PATH="${T}/bin2:${PATH}" sh -c "${@: -1}"; exit $?; }\necho "$*" >> "${T}/box.calls"|' "${T}/bin/distrobox"
+"${E[@]}" STUB_RUN_INNER=1 XDG_SESSION_ID=c2 XDG_SEAT=seat0 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/host-bus" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/none" "${lib}/steamos-session" 2> "${T}/session.err"
+grep -qx 'LIBSEAT_BACKEND=logind' "${T}/gs-env" && grep -qx 'XDG_SESSION_ID=c2' "${T}/gs-env" && grep -qx "DBUS_SYSTEM_BUS_ADDRESS=unix:path=${T}/fakeroot/host-bus" "${T}/gs-env" || die "the box command did not give gamescope the seat and bus environment: $(cat "${T}/gs-env" 2>/dev/null)"
+python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "${T}/fakeroot/box-bus"
+"${E[@]}" STUB_RUN_INNER=1 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/host-bus" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/box-bus" "${lib}/steamos-session" 2> "${T}/session.err"
+! grep -q DBUS_SYSTEM_BUS_ADDRESS "${T}/gs-env" || die "the host bus must not be set when the box has its own system bus"
+"${E[@]}" STUB_RUN_INNER=1 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/absent" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/none" "${lib}/steamos-session" 2> "${T}/session.err"
+! grep -q DBUS_SYSTEM_BUS_ADDRESS "${T}/gs-env" || die "the host bus must not be set when the host socket does not exist"
+echo "ok session: the composed box command sets the seat variables and the host system bus only when the box has none"
+
+# 3d. STEAMOS_DEBUG adds libseat's debug level and logs the environment; off by default
+reset; printf 'STEAMOS_DEBUG=1\n' > "${T}/userenv/10-steamos-session.conf"
+session XDG_SESSION_ID=c2 || die "the wrapper failed with debug on"
+grep -q 'LIBSEAT_LOGLEVEL=debug' "${T}/box.calls" && grep -q 'debug: environment passed to gamescope: .*XDG_SESSION_ID=c2' "${T}/logger.calls" || die "debug did not add the loglevel and the log line"
+reset; session || die "wrapper failed"; ! grep -q LIBSEAT_LOGLEVEL "${T}/box.calls" || die "the debug level is on by default"
+echo "ok session: STEAMOS_DEBUG adds LIBSEAT_LOGLEVEL=debug and logs the environment, off by default"
+
+# 3e. gamescope dying within seconds: one clear line
+reset; session STUB_GAMESCOPE_RC=1 && die "a failing gamescope must make the wrapper exit non-zero"
+grep -q "exited with 1 within 5 seconds" "${T}/logger.calls" && grep -q "journalctl -b -t dakota-steamos-session" "${T}/logger.calls" || die "no quick-exit line"
+echo "ok session: a quick gamescope failure is logged with where to look"
 
 # 4. a missing box (or no steam/gamescope in it): a clear log line, exit non-zero, nothing started, no run file
 reset
