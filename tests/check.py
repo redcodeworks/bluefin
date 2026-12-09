@@ -318,7 +318,7 @@ xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml")
 
 # ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our five recipes, none colliding with Dakota's, scripts parse, no /home paths
 _just = root / "system_files/usr/share/ublue-os/just/60-custom.just"
-_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup", "scheduler"}
+_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup", "scheduler", "datastore"}
 _dakota = {"benchmark", "bios", "bios-info", "bluefin-apps", "bluefin-cli", "changelogs", "check-anticheat", "clean-system", "confirm", "device-info", "devmode", "dx-group",
            "enroll-secure-boot-key", "file-issue", "flutter", "kargs", "manage-virtualization", "mount-drive", "rebase-helper", "report", "reseal-tpm-unlock",
            "secure-boot-status", "setup-virtualization", "update", "verify"}
@@ -334,8 +334,8 @@ elif set(_rj.stdout.split()) != _ours or len(_rj.stdout.split()) != len(_ours):
 else:
     print("ok just --summary:", _rj.stdout.strip())
 _sh = sorted((root / "system_files/usr/share/dakota-layers/lib").glob("*.sh"))
-if len(_sh) != 7:
-    fail(f"expected 7 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
+if len(_sh) != 8:
+    fail(f"expected 8 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
 for _f in _sh:
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
@@ -436,6 +436,57 @@ for _wf in ("bins.yml", "build.yml"):
             fail(f"{_wf} job {_jn}: no post-build step that reports the free space (summary and ::warning::)")
         else:
             print("ok conditional cleanup:", _wf, _jn)
+
+# the datastore/kafka Quadlet bundle: stays OUT of the image as units (never COPYed to the image from quadlets/; only the read-only source copy under /usr/share), rootless, pinned, consistent
+import configparser as _cp
+import filecmp
+_q = sorted((root / "quadlets").glob("*"))
+_names = {p.name for p in _q}
+if _names != {"datastore.pod", "kafka.pod", "lakehouse.network", "postgresql.container", "valkey.container", "seaweedfs.container", "kafka.container",
+              "postgresql-data.volume", "valkey-data.volume", "seaweed-data.volume", "kafka-data.volume"}:
+    fail(f"quadlets/: unexpected file set {sorted(_names)} (the names are kept for the lakehouse repo)")
+_cf_all = (root / "Containerfile").read_text()
+if re.search(r"^\s*(COPY|ADD)\s+(--\S+\s+)*\S*quadlets/?(\s|$)", _cf_all, re.M) or re.search(r"^\s*(COPY|ADD)\s.*quadlets", _cf_all.replace("system_files/ /", ""), re.M):
+    fail("the Containerfile must never COPY quadlets/ (the bundle stays out of the image)")
+_src = root / "system_files/usr/share/dakota-layers/quadlets-src"
+if sorted(p.name for p in _src.glob("*")) != sorted(_names) or any(not filecmp.cmp(root / "quadlets" / n, _src / n, shallow=False) for n in _names):
+    fail("system_files/usr/share/dakota-layers/quadlets-src must be an identical copy of quadlets/")
+_units = {}
+for _p in _q:
+    _c = _cp.ConfigParser(interpolation=None, strict=False, allow_no_value=True)
+    _c.optionxform = str
+    try:
+        _c.read_string(_p.read_text())
+    except _cp.Error as e:
+        fail(f"quadlets/{_p.name}: {e}")
+        continue
+    _units[_p.name] = (_c, _p.read_text())
+    if "Install" in _c.sections():
+        fail(f"quadlets/{_p.name}: [Install] is not allowed (nothing autostarts)")
+_vals = lambda txt, key: re.findall(rf"^{key}=(.*)$", txt, re.M)
+for _n, (_c, _t) in _units.items():
+    for _im in _vals(_t, "Image"):
+        if not re.fullmatch(r"[a-z0-9./-]+:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _im):
+            fail(f"quadlets/{_n}: Image={_im} must be <image>:<tag>@sha256:<64 hex>")
+    for _ref in _vals(_t, "Pod") + [v.split(":")[0] for v in _vals(_t, "Volume")] + _vals(_t, "Network"):
+        if re.search(r"\.(pod|volume|network)$", _ref) and _ref not in _names:
+            fail(f"quadlets/{_n}: reference {_ref} resolves to no file in the bundle")
+    for _pp in _vals(_t, "PublishPort"):
+        if not _pp.startswith("127.0.0.1:"):
+            fail(f"quadlets/{_n}: PublishPort={_pp} is not loopback only")
+    if _vals(_t, "AutoUpdate"):
+        fail(f"quadlets/{_n}: no AutoUpdate= (a database does not change image unattended)")
+_pods = sorted(v for n, (c, t) in _units.items() if n.endswith(".pod") for v in _vals(t, "PodName"))
+if _pods != ["datastore", "kafka"]:
+    fail(f"pod names must stay datastore and kafka, got {_pods}")
+_cn = sorted(v for n, (c, t) in _units.items() if n.endswith(".container") for v in _vals(t, "ContainerName"))
+if _cn != ["kafka", "pgsql", "seaweedfs", "valkey"]:
+    fail(f"container names must stay kafka, pgsql, seaweedfs, valkey, got {_cn}")
+_r = subprocess.run(["bash", str(root / "tests/datastore-recipe.sh")], capture_output=True, text=True)
+if _r.returncode:
+    fail(f"tests/datastore-recipe.sh failed:\n{_r.stdout}{_r.stderr}")
+else:
+    print("ok datastore bundle:", len(_names), "files;", len([l for l in _r.stdout.splitlines() if l.startswith("ok ")]), "recipe scenarios")
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
