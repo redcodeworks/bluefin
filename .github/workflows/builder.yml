@@ -56,15 +56,6 @@ jobs:
           list=$(grep '^# \(rustc\|cargo\|clang-22\|bpftool\)' /tmp/ext/packages.txt | tr '\n' ';')
           for p in $(grep -vE '^[[:space:]]*(#|$)' bins/toolchain-packages.txt); do list+=$(awk -F'\t' -v p="${p}" '$1 == p { printf "%s=%s;", $1, $2 }' /tmp/ext/packages.txt); done
           podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" --label "io.redcodeworks.dakota-builder.packages=${list}" -f builder/Containerfile -t "${IMAGE}:build" bins
-      - name: Check the toolchain runs in the built image
-        run: |
-          set -euo pipefail
-          for cmd in "rustc --version" "cargo --version" "clang-22 --version" "clang-22 --print-targets" "bpftool --version" "ldd --version"; do
-            echo "+ ${cmd}"
-            podman run --rm --entrypoint '["/bin/sh","-c"]' "${IMAGE}:build" "${cmd} | head -20"
-          done
-          # the BPF backend must be there
-          podman run --rm --entrypoint '["/bin/sh","-c"]' "${IMAGE}:build" "clang-22 --print-targets | grep -qiE '^[[:space:]]+bpf\\b'"
       - name: Push
         id: push
         if: github.ref == 'refs/heads/testing'

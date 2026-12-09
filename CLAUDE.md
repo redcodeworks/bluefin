@@ -78,7 +78,7 @@ Pipeline in `bins.yml`: `plan` (matrix from `components.tsv`, skip when the `inp
 
 ## builder/ (dakota-builder)
 `ghcr.io/redcodeworks/dakota-builder`: the same Ubuntu 26.04 base (digest `BUILDER_BASE` in `builder/base.env`) with the same apt toolchain (`bins/toolchain-packages.txt`) baked in, so the toolchain exists once as a published, signed image; the installed package versions
-and the rustc, cargo, clang-22 and bpftool versions are in `/usr/share/dakota-builder/packages.txt` and in the label `io.redcodeworks.dakota-builder.packages`. The workflow's toolchain check prints clang-22 `--print-targets` (must contain bpf), rustc, cargo, bpftool and ldd.
+and the rustc, cargo, clang-22 and bpftool versions are in `/usr/share/dakota-builder/packages.txt` and in the label `io.redcodeworks.dakota-builder.packages`. The builder build does not test the toolchain it bakes in; the BPF compile is asserted by `bins/scx/check-bpf-clang.sh` in the bins build.
 `.github/workflows/builder.yml`: no PR builds; testing pushes that change `builder/**` (including `builder/base.env`) or `bins/toolchain-packages.txt` push `<date>-<sha>`, then `sign` (environment `signing`, `BINS_SIGNING_SECRET`, `bins/dakota-bins.pub`) signs and moves `:testing`; dispatch always builds; no cron.
 The matrix builds of `bins/Containerfile` use this image by digest (see above). Private package after the first push until Kevin makes it public.
 
