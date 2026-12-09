@@ -3,7 +3,7 @@
 Kevin's local layer on top of Bluefin Dakota (`ghcr.io/projectbluefin/dakota`): a derived bootc image that only adds files
 (kernel arguments in `/usr/lib/bootc/kargs.d`, `/etc` defaults, scripts), no packages (Dakota has no rpm/dnf).
 Built by GitHub Actions (PR: build only; `main`, daily 10:05 UTC and manual runs: push to
-`ghcr.io/redcodeworks/dakota-layers:latest` + date tag, then sign with cosign). The package is public, the repo is private.
+`ghcr.io/redcodeworks/dakota-layers:latest` + date tag, then sign with cosign). The repo and the package are public.
 
 ## Signing
 

@@ -32,13 +32,16 @@ jobs:
       - name: Build
         run: |
           podman build --pull=always -t "${IMAGE}:build" .
-      - name: Check the derived image keeps its kernel arguments and the new policy
+      - name: Check the derived image keeps its kernel arguments and carries the new policy rule
         run: |
-          # no shell in the image is assumed: read the files through a throwaway container mount
-          m=$(podman image mount "${IMAGE}:build")
-          test -f "$m/usr/lib/bootc/kargs.d/99-nox-test.toml"
-          python3 -c "import json,sys; d=json.load(open(sys.argv[1])); r=d['transports']['docker']['${IMAGE}']; print(r)" "$m/etc/containers/policy.json"
-          podman image unmount "${IMAGE}:build"
+          # no shell in the image is assumed and rootless podman cannot mount an image: copy the two files out of a
+          # container that is created but never started
+          c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")
+          mkdir /tmp/check
+          podman cp "${c}:/usr/lib/bootc/kargs.d/99-nox-test.toml" /tmp/check/
+          podman cp "${c}:/etc/containers/policy.json" /tmp/check/
+          podman rm "${c}" > /dev/null
+          python3 -I -c "import json,sys; d=json.load(open('/tmp/check/policy.json')); r=d['transports']['docker'][sys.argv[1]]; assert r[0]['type']=='sigstoreSigned', r; print('policy rule:', r)" "${IMAGE}"
       - name: Login to GHCR
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
