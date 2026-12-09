@@ -219,6 +219,31 @@ for f in sorted((root / "system_files/etc/security/limits.d").glob("*.conf")):
             fail(f"{f.name}:{n}: not a limits.conf line: {line!r}")
     print("ok limits:", f.name)
 
+# Containerfile stages: every FROM and --from names a stage defined earlier (or an external image), no stage is defined twice
+for _cf in sorted([root / "Containerfile"] + list(root.glob("*/Containerfile")) + list(root.glob("*/Containerfile.*"))):
+    _stages = []
+    _text = _cf.read_text().replace("\\\n", " ")
+    for _n, _line in enumerate(_text.splitlines(), 1):
+        _l = _line.strip()
+        _m = re.match(r"FROM\s+(?:--\S+\s+)*(\S+)(?:\s+AS\s+(\S+))?\s*$", _l, re.I)
+        if _m:
+            _ref, _name = _m.group(1), _m.group(2)
+            if _ref in _stages or (_ref.startswith("${") is False and "/" not in _ref and ":" not in _ref and _ref != "scratch"):
+                if _ref not in _stages:
+                    fail(f"{_cf.relative_to(root)}:{_n}: FROM {_ref} names no earlier stage")
+            if _name:
+                if _name in _stages:
+                    fail(f"{_cf.relative_to(root)}:{_n}: stage {_name} is defined twice")
+                _stages.append(_name)
+        for _ref in re.findall(r"--(?:from|mount=[^ ]*from)=(\S+?)(?:,|\s|$)", _l) if _l.split(" ")[0].upper() in ("COPY", "RUN", "ADD") else []:
+            if _ref not in _stages and "/" not in _ref and ":" not in _ref:
+                fail(f"{_cf.relative_to(root)}:{_n}: --from={_ref} names no earlier stage")
+    print("ok containerfile stages:", _cf.relative_to(root), _stages)
+    if _cf.name == "Containerfile" and _cf.parent == root:
+        for _need in ("base", "binaries", "policy", "scx"):
+            if _need not in _stages:
+                fail(f"Containerfile: the stage {_need} is missing")
+
 # the dakota-bins pin: tag for humans, digest binds; the public key is bins/dakota-bins.pub; nothing of octarine-bins remains
 cf = (root / "Containerfile").read_text()
 tag = re.search(r"^ARG BINS_TAG=(\S+)$", cf, re.M)
