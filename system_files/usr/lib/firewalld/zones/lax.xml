@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>Lax</short>
+  <description>Dakota's default zone, tightened locally: the stock zone opens every TCP and UDP port above 1024; this one allows only the named services below. Incoming packets related to outgoing connections are accepted. Outgoing connections are allowed.</description>
+  <service name="ssh"/>
+  <service name="mdns"/>
+  <service name="samba-client"/>
+  <service name="dhcpv6-client"/>
+  <service name="kdeconnect"/>
+  <service name="steam-streaming"/>
+  <port protocol="udp" port="41641"/>
+  <forward/>
+</zone>
