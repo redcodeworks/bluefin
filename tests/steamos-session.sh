@@ -64,7 +64,7 @@ die() { echo "FAIL: $*" >&2; exit 1; }
 reset() { rm -f "${T}/box.calls" "${T}/box.precheck" "${T}/box.shutdown" "${T}/logger.calls" "${T}/systemctl.calls" "${T}/user.calls" "${T}/kill.calls" "${T}/ops-during" "${T}/xdg/"* "${T}/userenv/"* "${T}/enabled/"* "${T}/alive"
     : > "${T}/sys/root/ops"; rm -f "${T}/run/"*; rm -rf "${T}/drm/"* "${T}/home/.local"; }
 session() { "${E[@]}" "$@" "${lib}/steamos-session" 2> "${T}/session.err"; }
-bus='if [ ! -S /run/dbus/system_bus_socket ] && [ -S /run/host/run/dbus/system_bus_socket ]; then export DBUS_SYSTEM_BUS_ADDRESS=unix:path=/run/host/run/dbus/system_bus_socket; fi; '
+bus="if [ ! -S /run/dbus/system_bus_socket ] && [ -S /run/host/run/dbus/system_bus_socket ]; then timeout 10 sudo -n sh -c 'mkdir -p /run/dbus && ln -sfn /run/host/run/dbus/system_bus_socket /run/dbus/system_bus_socket' || echo \"dakota-steamos-session: could not link /run/host/run/dbus/system_bus_socket to /run/dbus/system_bus_socket in the box (sudo -n sh -c failed): libseat will not find logind\" >&2; fi; "
 prep='{ [ ! -x /usr/local/bin/steambox-x11-fix ] || sudo -n /usr/local/bin/steambox-x11-fix; }; sudo -n hostname "$(cat /run/host/etc/hostname)" 2>/dev/null || true; '
 
 # 1. default case: the exact composed command, FSR upscaler, no scheduler step, run file gone afterwards
@@ -111,21 +111,31 @@ grep -q "ignoring XDG_SEAT='seat0;rm'" "${T}/logger.calls" && grep -q "ignoring 
 grep -q 'XDG_SESSION_ID=c2 gamescope' "${T}/box.calls" && ! grep -q 'XDG_SEAT\|XDG_VTNR' "${T}/box.calls" || die "a malformed or unset seat variable reached the command: $(cat "${T}/box.calls")"
 echo "ok session: seat variables passed, unset ones omitted, malformed ones logged and left out"
 
-# 3c. what the box command really does: run the composed string with stub gamescope/sudo and a fake box root (host system bus present, none of the box's own, then both)
+# 3c. what the box command really does: run the composed string with stub gamescope/sudo and a fake box root. The host system bus is linked into the box (one sudo -n sh -c call)
+# only when the box has no system bus of its own and the host socket exists; the capability-bearing gamescope ignores DBUS_SYSTEM_BUS_ADDRESS, so it is never set
 reset
 mkdir -p "${T}/bin2" "${T}/fakeroot"
 printf '#!/bin/bash\nfor v in DBUS_SYSTEM_BUS_ADDRESS LIBSEAT_BACKEND XDG_SEAT XDG_SESSION_ID; do [ -z "${!v+x}" ] || echo "$v=${!v}"; done > "%s/gs-env"\n' "${T}" > "${T}/bin2/gamescope"
-printf '#!/bin/sh\nexit 1\n' > "${T}/bin2/sudo"; chmod +x "${T}/bin2/"*
+printf '#!/bin/bash\necho "$*" >> "%s/sudo.calls"\n[ "$2" = sh ] || exit 1\nshift\nexec "$@"\n' "${T}" > "${T}/bin2/sudo"; chmod +x "${T}/bin2/"*
 python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "${T}/fakeroot/host-bus"
 sed -i 's|^echo "\$\*" >> "\${T}/box.calls"|[ -z "${STUB_RUN_INNER:-}" ] \|\| { rm -f "${T}/gs-env"; PATH="${T}/bin2:${PATH}" sh -c "${@: -1}"; exit $?; }\necho "$*" >> "${T}/box.calls"|' "${T}/bin/distrobox"
-"${E[@]}" STUB_RUN_INNER=1 XDG_SESSION_ID=c2 XDG_SEAT=seat0 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/host-bus" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/none" "${lib}/steamos-session" 2> "${T}/session.err"
-grep -qx 'LIBSEAT_BACKEND=logind' "${T}/gs-env" && grep -qx 'XDG_SESSION_ID=c2' "${T}/gs-env" && grep -qx "DBUS_SYSTEM_BUS_ADDRESS=unix:path=${T}/fakeroot/host-bus" "${T}/gs-env" || die "the box command did not give gamescope the seat and bus environment: $(cat "${T}/gs-env" 2>/dev/null)"
+rm -f "${T}/sudo.calls"
+"${E[@]}" STUB_RUN_INNER=1 XDG_SESSION_ID=c2 XDG_SEAT=seat0 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/host-bus" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/run/dbus/system_bus_socket" "${lib}/steamos-session" 2> "${T}/session.err"
+grep -qx 'LIBSEAT_BACKEND=logind' "${T}/gs-env" && grep -qx 'XDG_SESSION_ID=c2' "${T}/gs-env" || die "gamescope did not get the seat environment: $(cat "${T}/gs-env" 2>/dev/null)"
+! grep -q DBUS_SYSTEM_BUS_ADDRESS "${T}/gs-env" || die "DBUS_SYSTEM_BUS_ADDRESS must not be set (gamescope's file capability makes it ignored)"
+[ "$(readlink "${T}/fakeroot/run/dbus/system_bus_socket")" = "${T}/fakeroot/host-bus" ] || die "the host bus was not linked into the box"
+[ "$(grep -c 'sh -c mkdir' "${T}/sudo.calls")" -eq 1 ] || die "expected exactly one sudo -n sh -c link call: $(cat "${T}/sudo.calls")"
+rm -rf "${T}/fakeroot/run"; rm -f "${T}/sudo.calls"
 python3 -c 'import socket,sys; s=socket.socket(socket.AF_UNIX); s.bind(sys.argv[1])' "${T}/fakeroot/box-bus"
 "${E[@]}" STUB_RUN_INNER=1 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/host-bus" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/box-bus" "${lib}/steamos-session" 2> "${T}/session.err"
-! grep -q DBUS_SYSTEM_BUS_ADDRESS "${T}/gs-env" || die "the host bus must not be set when the box has its own system bus"
-"${E[@]}" STUB_RUN_INNER=1 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/absent" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/none" "${lib}/steamos-session" 2> "${T}/session.err"
-! grep -q DBUS_SYSTEM_BUS_ADDRESS "${T}/gs-env" || die "the host bus must not be set when the host socket does not exist"
-echo "ok session: the composed box command sets the seat variables and the host system bus only when the box has none"
+! grep -q 'sh -c mkdir' "${T}/sudo.calls" 2>/dev/null || die "no link call when the box has its own system bus"
+"${E[@]}" STUB_RUN_INNER=1 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/absent" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/run/dbus/system_bus_socket" "${lib}/steamos-session" 2> "${T}/session.err"
+! grep -q 'sh -c mkdir' "${T}/sudo.calls" 2>/dev/null || die "no link call when the host socket does not exist"
+# a failing sudo is reported on stderr and gamescope is still started
+printf '#!/bin/bash\nexit 1\n' > "${T}/bin2/sudo"
+"${E[@]}" STUB_RUN_INNER=1 DAKOTA_STEAMOS_HOST_BUS="${T}/fakeroot/host-bus" DAKOTA_STEAMOS_BOX_BUS="${T}/fakeroot/run/dbus/system_bus_socket" "${lib}/steamos-session" 2> "${T}/session.err"
+grep -q "could not link .* in the box (sudo -n sh -c failed)" "${T}/session.err" || die "a failing sudo link was not reported: $(cat "${T}/session.err")"
+echo "ok session: the host system bus is linked into the box (sudo -n sh -c) only when needed, no DBUS_SYSTEM_BUS_ADDRESS, a failing sudo is reported"
 
 # 3d. STEAMOS_DEBUG adds libseat's debug level and logs the environment; off by default
 reset; printf 'STEAMOS_DEBUG=1\n' > "${T}/userenv/10-steamos-session.conf"
