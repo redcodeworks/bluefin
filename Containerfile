@@ -4,8 +4,8 @@ ARG BASE=ghcr.io/projectbluefin/dakota:stable
 # The sched_ext schedulers and libextest.so come from ghcr.io/redcodeworks/dakota-bins, a files-only image built in this repo (bins/) and signed with its OWN key
 # (bins/dakota-bins.pub). Pinned by DIGEST; the tag only tells humans which build it is. CI verifies the pinned digest with cosign on every run, so a hand-edited digest
 # cannot ship unverified. Bump: a bins/ change merges to testing, bins.yml pushes and signs a new :testing, a follow-up PR sets the new tag and digest.
-ARG BINS_TAG=20261209-6ed4a38
-ARG BINS_DIGEST=sha256:65c833fed62ad5062d531be48b8ed777060feae8dbfb9f480df66bcd785f2e90
+ARG BINS_TAG=20261209-2ae43ca
+ARG BINS_DIGEST=sha256:ad94cf51d133a9fbdd4d5315080f4038cdd1b0db3dd9bc4f12e6e28304bd04f8
 ARG BINS_IMAGE=ghcr.io/redcodeworks/dakota-bins:${BINS_TAG}@${BINS_DIGEST}
 
 FROM ${BASE} AS base
@@ -43,6 +43,10 @@ FROM base
 ARG GIT_SHA=unknown
 COPY system_files/ /
 COPY --from=scx /out/ /
+# the gamemode daemon side (usr/bin/gamemoded, helpers, user unit, D-Bus service, polkit, sysusers.d, example ini) from the signed dakota-bins image, plus license and record
+COPY --from=binaries /gamemode/root/ /
+COPY --from=binaries /gamemode/LICENSES/ /usr/share/licenses/dakota-layers-gamemode/
+COPY --from=binaries /gamemode/SOURCE /gamemode/BUILDINFO /usr/share/licenses/dakota-layers-gamemode/
 COPY --from=patch /out/ /
 COPY cosign.pub /etc/pki/containers/redcodeworks-dakota-layers.pub
 COPY --from=policy /out/policy.json /etc/containers/policy.json
