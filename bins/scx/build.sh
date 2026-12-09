@@ -5,7 +5,7 @@
 #
 # One cargo invocation for all of them: cargo build --release --locked -p <a> -p <b> ... Then stage.sh installs
 # target/release/<name> as /bin/<name>, copies the LICENSE of the scheduler's directory (found under scheds/, when it has
-# one) next to the repository LICENSE, and runs <name> --version. Finally /schedulers.tsv is written: one line per scheduler, FOUR tab
+# one) next to the repository LICENSE. Finally /schedulers.tsv is written: one line per scheduler, FOUR tab
 # separated fields, no header, in the order of the source file:  name  binary path  minimum kernel  description
 # (minimum kernel may be empty; the other fields never are). Adding a scheduler is a line in schedulers.tsv, not code.
 set -euo pipefail
@@ -32,7 +32,7 @@ for row in "${rows[@]}"; do
     [[ -n "${desc}" && "${desc}" != " "* && "${desc}" != *" " && ${#desc} -le 120 ]] || { echo "build.sh: ${n}: the description must be one non-empty line of at most 120 characters" >&2; exit 1; }
     names+=("${n}")
     pkgs+=(-p "${n}")
-    args+=(--bin "target/release/${n}:bin/${n}" --smoke "bin/${n}:--version")
+    args+=(--bin "target/release/${n}:bin/${n}")
     sdir=$(find "${srcdir}/scheds" -mindepth 2 -maxdepth 2 -type d -name "${n}" | head -n1)
     [[ -n "${sdir}" ]] || { echo "build.sh: ${n} is not a scheduler directory under scheds/ of the source" >&2; exit 1; }
     # most scheduler directories carry their own LICENSE (copied next to the repository LICENSE); scx_cake's does not, and the

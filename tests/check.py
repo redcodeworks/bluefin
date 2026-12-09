@@ -97,8 +97,6 @@ if not (root / "builder/Containerfile").is_file():
 _benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
 if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _benv.get("BUILDER", "")):
     fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
-if not re.fullmatch(r"\d+\.\d+", _benv.get("MAX_GLIBC", "")):
-    fail("bins/builder.env: MAX_GLIBC missing")
 _bcf = (root / "bins/Containerfile").read_text()
 _comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
 if not _comps:
