@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# GameMode hook (see /etc/gamemode.ini): `gamemode-hook start|end`. Two independent steps run side by side: the power profile
+# (gamemode-profile, unchanged) and the sched_ext scheduler switch (only when the user chose one with `ujust scheduler --gamemode`).
+# Neither failing stops the other. Always exits 0 (a failing hook must not disturb the game); each scheduler step is bounded in time.
+set -uo pipefail
+here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=gamemode-lib.sh
+. "${here}/gamemode-lib.sh"
+case "${1:-}" in
+    start | end) ;;
+    *) echo "usage: gamemode-hook start|end" >&2; exit 0 ;;
+esac
+"${DAKOTA_GAMEMODE_PROFILE:-${here}/gamemode-profile}" "$1" || log "gamemode-profile $1 failed" &
+if [[ "$1" == start ]]; then with_lock scheduler_start || true; else with_lock scheduler_end || true; fi
+wait
+exit 0
