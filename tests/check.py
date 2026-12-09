@@ -26,6 +26,14 @@ for f in sorted((root / ".github/workflows").glob("*.y*ml")):
     except yaml.YAMLError as e:
         fail(f"{f.name}: {e}")
 
+# the sign job must not inherit the implicit success() over its transitive needs (`promote` is skipped on every testing push)
+_jobs = yaml.safe_load((root / ".github/workflows/build.yml").read_text())["jobs"]
+_cond = str(_jobs["sign"].get("if", ""))
+if "!cancelled()" not in _cond or "needs.build.result" not in _cond:
+    fail(f"build.yml: the sign job's `if` must contain !cancelled() and needs.build.result, got {_cond!r}")
+else:
+    print("ok sign condition:", _cond)
+
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
     try:

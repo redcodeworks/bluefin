@@ -132,7 +132,7 @@ jobs:
   sign:
     name: Sign image
     needs: build
-    if: needs.build.outputs.digest != ''
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.digest != '' }}
     runs-on: ubuntu-latest
     environment: signing
     permissions:
