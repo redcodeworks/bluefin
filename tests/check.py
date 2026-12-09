@@ -74,6 +74,15 @@ if re.search(r"podman\s+build|docker\s+build|buildx", _t):
     fail("test.yml must not build images (no builds on dev branches)")
 if "check_scx_tree.py" not in (root / ".github/workflows/build.yml").read_text():
     fail("build.yml must run tests/check_scx_tree.py on the files of the built image")
+_rt = (root / ".github/workflows/require-testing-branch.yml").read_text()
+if re.search(r"skopeo|cosign", _rt):
+    fail("require-testing-branch.yml must only check the head branch and repo (no skopeo or cosign step; the ruleset requires the build checks)")
+if "HEAD_REF" not in _rt or '"testing"' not in _rt:
+    fail("require-testing-branch.yml must keep the head-ref check for testing")
+_bn = [j.get("name") for j in yaml.safe_load((root / ".github/workflows/build.yml").read_text())["jobs"].values()]
+for _need in ("Build and push image", "Sign image"):
+    if _need not in _bn:
+        fail(f"build.yml must keep the job name {_need!r} (the main ruleset requires it)")
 print("ok path filters")
 
 # builder.yml: the sign job sits behind build
