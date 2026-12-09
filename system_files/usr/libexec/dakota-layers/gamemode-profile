@@ -1,0 +1,23 @@
+#!/bin/sh
+# gamemode hook (see /etc/gamemode.ini): `start` switches power-profiles-daemon to performance and remembers the profile that was active;
+# `end` puts that profile back (balanced when nothing was remembered). Runs as the user, in the gamemoded user service. Never fails the game.
+saved="${XDG_RUNTIME_DIR:-/tmp}/dakota-layers-gamemode-profile"
+command -v powerprofilesctl > /dev/null 2>&1 || exit 0
+case "${1:-}" in
+    start)
+        cur=$(powerprofilesctl get 2> /dev/null) || exit 0
+        # keep an older saved value when a crashed session left us in performance already
+        if [ "$cur" != performance ] || [ ! -s "$saved" ]; then printf '%s\n' "$cur" > "$saved"; fi
+        powerprofilesctl set performance
+        ;;
+    end)
+        prev=$(cat "$saved" 2> /dev/null)
+        rm -f "$saved"
+        powerprofilesctl set "${prev:-balanced}"
+        ;;
+    *)
+        echo "usage: gamemode-profile start|end" >&2
+        exit 2
+        ;;
+esac
+exit 0
