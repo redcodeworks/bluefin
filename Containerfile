@@ -8,6 +8,7 @@ ARG BINS_TAG=20261209-6ed4a38
 ARG BINS_DIGEST=sha256:65c833fed62ad5062d531be48b8ed777060feae8dbfb9f480df66bcd785f2e90
 ARG BINS_IMAGE=ghcr.io/redcodeworks/dakota-bins:${BINS_TAG}@${BINS_DIGEST}
 
+FROM ${BASE} AS base
 FROM ${BINS_IMAGE} AS binaries
 
 # Stage that builds the container signature policy with Dakota's own policy.json as input, so no shell is needed in Dakota
