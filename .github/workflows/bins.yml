@@ -160,7 +160,10 @@ jobs:
           grep -qx scx COMPONENTS && grep -qx extest COMPONENTS
           test -s SOURCE && test -s BUILDINFO && test -d LICENSES
           test -s scx/schedulers.tsv && test -s extest/lib64/libextest.so
-          if test -s extest/lib/libextest.so; then echo "extest: x86_64 and i686"; else echo "::warning::no i686 libextest.so"; fi
+          # x86_64 only: the same file at lib64 and lib/x86_64-linux-gnu, nothing 32-bit
+          cmp extest/lib64/libextest.so extest/lib/x86_64-linux-gnu/libextest.so
+          if test -e extest/lib/libextest.so || test -e extest/lib/i386-linux-gnu; then echo "::error::32-bit extest files in the image"; exit 1; fi
+          readelf -h extest/lib64/libextest.so | grep -E 'Class:[[:space:]]+ELF64'
           head -40 BUILDINFO
           cd "${GITHUB_WORKSPACE}"
           # the main image's installer must work unchanged on this layout

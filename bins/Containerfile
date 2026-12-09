@@ -9,16 +9,11 @@ ARG BUILDER
 FROM ${BUILDER} AS sdk
 RUN flatpak install -y --noninteractive flathub \
         org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm23//26.08 \
-        org.freedesktop.Sdk.Compat.i386//26.08 org.freedesktop.Sdk.Extension.toolchain-i386//26.08 \
     && rt=/var/lib/flatpak/runtime \
     && mkdir -p /usr/lib/sdk \
     && ln -s ${rt}/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08/active/files /usr/lib/sdk/rust-stable \
-    && ln -s ${rt}/org.freedesktop.Sdk.Extension.llvm23/x86_64/26.08/active/files /usr/lib/sdk/llvm23 \
-    && ln -s ${rt}/org.freedesktop.Sdk.Extension.toolchain-i386/x86_64/26.08/active/files /usr/lib/sdk/toolchain-i386 \
-    && ln -s ${rt}/org.freedesktop.Sdk.Compat.i386/x86_64/26.08/active/files /usr/lib/i386-linux-gnu
-ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin:/usr/lib/sdk/toolchain-i386/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-# the 32-bit target of extest: Rust's linker is the SDK's i686 gcc
-ENV CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER=i686-unknown-linux-gnu-gcc
+    && ln -s ${rt}/org.freedesktop.Sdk.Extension.llvm23/x86_64/26.08/active/files /usr/lib/sdk/llvm23
+ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # ---- scx
 FROM sdk AS scx
@@ -35,5 +30,4 @@ FROM sdk AS extest
 COPY lib /binaries/lib
 COPY extest /binaries/extest
 RUN /binaries/lib/fetch-source.sh /binaries/extest/upstream.env /src
-RUN /binaries/extest/prepare-i686.sh
 RUN STAGE_SH=/binaries/lib/stage.sh /binaries/extest/build.sh /binaries/extest/upstream.env /src /out
