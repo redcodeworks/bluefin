@@ -396,6 +396,9 @@ if re.search(r"^RUN\b", _fin, re.M):
 import configparser
 _gi = configparser.ConfigParser(interpolation=None, strict=False)
 _gi.read(root / "system_files/etc/gamemode.ini")
+_thr = _gi.get("general", "igpu_power_threshold", fallback=None)
+if _thr is not None and (float(_thr) < 10000):
+    fail(f"gamemode.ini igpu_power_threshold={_thr}: 1.8.2 rejects negative values (and falls back to 1), and only values >= 10000 switch the iGPU/RAPL probe off")
 _hooks = [_gi.get("custom", k, fallback="") for k in ("start", "end")]
 if _hooks != ["/usr/libexec/dakota-layers/gamemode-profile start", "/usr/libexec/dakota-layers/gamemode-profile end"]:
     fail(f"gamemode.ini [custom] start/end hooks wrong: {_hooks}")
