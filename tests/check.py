@@ -408,7 +408,7 @@ if _r.returncode:
 print("ok gamemode install: copy, hooks, wrapper")
 
 # runner cleanup is only a fallback: the cleanup action runs only when the disk check says low, and the free space after the build is reported
-for _wf in ("bins.yml",):
+for _wf in ("bins.yml", "build.yml"):
     _y = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
     for _jn, _job in _y["jobs"].items():
         _steps = _job.get("steps", [])
