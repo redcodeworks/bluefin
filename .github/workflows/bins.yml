@@ -63,7 +63,7 @@ jobs:
           for c in ${comps}; do grep -qE "^FROM .* AS ${c}\$" bins/Containerfile || { echo "::error::component ${c} has no stage in bins/Containerfile"; exit 1; }; done
           echo "matrix=$(python3 -c 'import json,sys; print(json.dumps({"include":[{"component":c} for c in sys.argv[1:]]}))' ${comps})" >> "$GITHUB_OUTPUT"
           # the inputs of the build: every tracked file of bins/ and this workflow
-          h=$(git ls-files -z bins .github/workflows/bins.yml | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          h=$(git ls-files -z bins ':!bins/builder' .github/workflows/bins.yml | xargs -0 sha256sum | sha256sum | cut -c1-16)
           echo "tag=inputs-${h}" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
           [ "${GITHUB_EVENT_NAME}" = push ] && [ "${GITHUB_REF}" = refs/heads/testing ] || { echo "not a testing push: building"; exit 0; }

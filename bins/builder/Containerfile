@@ -1,0 +1,26 @@
+# The dakota-bins BUILDER image: the digest-pinned freedesktop SDK 26.08 base (BUILDER in ../builder.env) plus the SDK extensions the component builds need,
+# installed ONCE here and published and signed (.github/workflows/bins-builder.yml), so the matrix builds can pull one pinned image instead of resolving the
+# floating `//26.08` extension refs in every job. The exact installed refs and ostree commits are in /usr/share/dakota-bins-builder/extensions.txt.
+# `flatpak run` cannot be used in a build (bwrap is refused: no user namespaces), so the extensions are installed with `flatpak install` (needs no bwrap) and
+# their files are put where the toolchain looks for them.
+ARG BUILDER_BASE
+FROM ${BUILDER_BASE}
+ARG BASE_DIGEST=unknown
+RUN flatpak install -y --noninteractive flathub \
+        org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm23//26.08 \
+        org.freedesktop.Sdk.Compat.i386//26.08 org.freedesktop.Sdk.Extension.toolchain-i386//26.08 \
+    && rt=/var/lib/flatpak/runtime \
+    && mkdir -p /usr/lib/sdk /usr/share/dakota-bins-builder \
+    && ln -s ${rt}/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08/active/files /usr/lib/sdk/rust-stable \
+    && ln -s ${rt}/org.freedesktop.Sdk.Extension.llvm23/x86_64/26.08/active/files /usr/lib/sdk/llvm23 \
+    && ln -s ${rt}/org.freedesktop.Sdk.Extension.toolchain-i386/x86_64/26.08/active/files /usr/lib/sdk/toolchain-i386 \
+    && ln -s ${rt}/org.freedesktop.Sdk.Compat.i386/x86_64/26.08/active/files /usr/lib/i386-linux-gnu \
+    && { echo "# base ${BASE_DIGEST}"; flatpak list --runtime --columns=application,branch,commit; } > /usr/share/dakota-bins-builder/extensions.txt \
+    && cat /usr/share/dakota-bins-builder/extensions.txt
+ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm23/bin:/usr/lib/sdk/toolchain-i386/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# the 32-bit target of extest: Rust's linker is the SDK's i686 gcc
+ENV CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER=i686-unknown-linux-gnu-gcc
+LABEL org.opencontainers.image.title="dakota-bins-builder" \
+      org.opencontainers.image.description="freedesktop SDK 26.08 with the Rust, LLVM and i386 extensions for the dakota-bins builds" \
+      org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers" \
+      io.redcodeworks.dakota-bins-builder.base="${BASE_DIGEST}"
