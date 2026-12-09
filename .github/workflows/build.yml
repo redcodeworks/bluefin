@@ -1,12 +1,16 @@
 name: Build container image
+# testing push: build, push as `testing` + `testing-<date>`, sign.
+# main push (the merge of the promotion PR): PROMOTE the signed testing image whose revision label is the testing head
+#   (second parent of the merge commit) to `latest` + `<date>` with the same digest; rebuild, push and sign only when
+#   no such image exists, so main never ships an unsigned or unknown image.
+# daily schedule (runs on main only, the default branch) and manual dispatch: rebuild, push as `latest` + `<date>`, sign;
+#   this is what picks up a new Dakota `:stable`.
+# Pull requests run the fast checks in test.yml and require-testing-branch.yml, no image build.
 on:
-  pull_request:
-    branches: [main]
   schedule:
     - cron: '05 10 * * *'  # daily 10:05 UTC, picks up new Dakota builds
   push:
-    branches: [main]
-    paths-ignore: ['**/README.md']
+    branches: [main, testing]
   workflow_dispatch:
 
 env:
@@ -17,8 +21,60 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  promote:
+    name: Promote image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      promoted: ${{ steps.promote.outputs.promoted }}
+      digest: ${{ steps.promote.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 2
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Promote the matching signed testing image to latest and the date tag
+        id: promote
+        run: |
+          set -uo pipefail
+          echo "promoted=false" >> "$GITHUB_OUTPUT"
+          fallback() { echo "::notice::not promoting, the build job runs instead: $1"; exit 0; }
+          command -v skopeo > /dev/null || sudo apt-get install -y skopeo
+          want=$(git rev-parse -q --verify 'HEAD^2') || fallback "HEAD is not a merge commit"
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:testing") || fallback "no ${IMAGE}:testing"
+          rev=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.dakota-layers.revision" }}' "docker://${IMAGE}:testing") || fallback "cannot read the label"
+          [ "${rev}" = "${want}" ] || fallback ":testing is revision ${rev}, the merged testing head is ${want}"
+          cosign verify --key cosign.pub "${IMAGE}@${digest}" > /dev/null || fallback "no valid signature on ${digest}"
+          day=$(date -u +%Y%m%d)
+          for tag in latest "${day}"; do
+            skopeo copy --preserve-digests "docker://${IMAGE}@${digest}" "docker://${IMAGE}:${tag}" || fallback "copy to ${tag} failed"
+          done
+          # the signature lives at the digest, so it must verify through the new tags and they must point at the same digest
+          for tag in latest "${day}"; do
+            got=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:${tag}")
+            [ "${got}" = "${digest}" ] || { echo "::error::${tag} is ${got}, expected ${digest}"; exit 1; }
+            cosign verify --key cosign.pub "${IMAGE}:${tag}" > /dev/null || { echo "::error::no valid signature through ${tag}"; exit 1; }
+          done
+          echo "promoted testing ${rev} (${digest}) to latest and ${day}"
+          echo "promoted=true" >> "$GITHUB_OUTPUT"
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build and push image
+    needs: promote
+    if: ${{ !cancelled() && needs.promote.outputs.promoted != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -51,7 +107,7 @@ jobs:
           test -n "${ver}" || { echo "inherited org.opencontainers.image.version is empty"; exit 1; }
           echo "revision label: ${rev}; upstream version: ${ver}"
       - name: Login to GHCR
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testing'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
@@ -59,11 +115,15 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Push
         id: push
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testing'
+        env:
+          BRANCH: ${{ github.ref_name }}
         run: |
           set -euo pipefail
           day=$(date -u +%Y%m%d)
-          for tag in latest "${day}"; do
+          # testing never touches latest
+          if [ "${BRANCH}" = main ]; then tags="latest ${day}"; else tags="testing testing-${day}"; fi
+          for tag in ${tags}; do
             podman tag "${IMAGE}:build" "${IMAGE}:${tag}"
             podman push --digestfile=/tmp/digestfile "${IMAGE}:${tag}"
           done
@@ -72,7 +132,7 @@ jobs:
   sign:
     name: Sign image
     needs: build
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: needs.build.outputs.digest != ''
     runs-on: ubuntu-latest
     environment: signing
     permissions:
