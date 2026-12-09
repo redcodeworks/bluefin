@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run in the `scx` stage of the Containerfile (a normal distro container with bash): installs the sched_ext schedulers from the
-# signed files-only octarine-bins image (bind-mounted at /binaries, pinned by digest in the Containerfile) and this repo's own
+# signed files-only dakota-bins image (bind-mounted at /binaries, pinned by digest in the Containerfile) and this repo's own
 # scx files (/src/scx) into the tree DESTDIR, which the final stage copies over Dakota. Only the `scx` component of the binaries
-# image is used (its layout is the contract in octarine-bins' CLAUDE.md, "The image layout"); the other components are ignored.
+# image is used (its layout is the one bins/Containerfile.image builds: /COMPONENTS, /scx, /extest); the other components are ignored.
 #   /binaries/scx/bin/scx_*, schedulers.tsv  ->  /usr/bin, /usr/share/dakota-layers/schedulers.tsv
 #   /binaries/scx/{LICENSES,SOURCE,BUILDINFO} ->  /usr/share/licenses/dakota-layers-scx/ (the GPL-2.0 text must ship with the binaries)
 #   /src/scx/libexec/*                       ->  /usr/libexec/dakota-layers/
@@ -20,7 +20,7 @@ err() {
 	exit 1
 }
 
-grep -qxF scx "${root}/COMPONENTS" 2>/dev/null || err "${root}/COMPONENTS does not list scx (not an assembled octarine-bins image?)"
+grep -qxF scx "${root}/COMPONENTS" 2>/dev/null || err "${root}/COMPONENTS does not list scx (not an assembled dakota-bins image?)"
 scx=${root}/scx
 test -s "${scx}/schedulers.tsv" || err "${scx}/schedulers.tsv is missing or empty"
 # manifest and files must agree both ways; awk and cut, not `read` with a tab IFS (the minimum-kernel field is empty and `read` would collapse it)

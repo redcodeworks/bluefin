@@ -1,14 +1,13 @@
 # Derived Bluefin Dakota image: only adds files (no packages: Dakota has no rpm/dnf and may have no shell).
 ARG BASE=ghcr.io/projectbluefin/dakota:stable
 
-# The sched_ext schedulers come from ghcr.io/redcodeworks/octarine-bins, a files-only image built and signed with its OWN key
-# (keys/octarine-bins.pub) by the octarine-bins repository. Pinned by DIGEST; the tag only tells humans which build it is. CI verifies
-# the pinned digest with cosign on every run, so a hand-edited digest cannot ship unverified. Same pin as octarine-os.
-ARG BINS_TAG=20261118-1516ef7
-ARG BINS_DIGEST=sha256:2013643ae88f20d86c4599f955f4f978025519124e6217e14acc367bff032994
-ARG BINS_IMAGE=ghcr.io/redcodeworks/octarine-bins:${BINS_TAG}@${BINS_DIGEST}
+# The sched_ext schedulers and libextest.so come from ghcr.io/redcodeworks/dakota-bins, a files-only image built in this repo (bins/) and signed with its OWN key
+# (bins/dakota-bins.pub). Pinned by DIGEST; the tag only tells humans which build it is. CI verifies the pinned digest with cosign on every run, so a hand-edited digest
+# cannot ship unverified. Bump: a bins/ change merges to testing, bins.yml pushes and signs a new :testing, a follow-up PR sets the new tag and digest.
+ARG BINS_TAG=20261209-6ed4a38
+ARG BINS_DIGEST=sha256:65c833fed62ad5062d531be48b8ed777060feae8dbfb9f480df66bcd785f2e90
+ARG BINS_IMAGE=ghcr.io/redcodeworks/dakota-bins:${BINS_TAG}@${BINS_DIGEST}
 
-FROM ${BASE} AS base
 FROM ${BINS_IMAGE} AS binaries
 
 # Stage that builds the container signature policy with Dakota's own policy.json as input, so no shell is needed in Dakota
@@ -23,9 +22,9 @@ RUN mkdir /out && python3 /add-policy-rule.py /in/policy.json /out/policy.json \
 # registry, the unit drop-ins and the polkit rule. Only the files travel to the Dakota stage. Nothing is enabled or started.
 FROM docker.io/library/debian:stable-slim AS scx
 COPY scx/ /src/scx/
-COPY scripts/install-scx.sh scripts/gen-schedulers.sh /scripts/
+COPY scripts/install-scx.sh scripts/install-extest.sh scripts/gen-schedulers.sh /scripts/
 RUN --mount=type=bind,from=binaries,target=/binaries \
-    DESTDIR=/out /scripts/install-scx.sh && DESTDIR=/out /scripts/gen-schedulers.sh
+    DESTDIR=/out /scripts/install-scx.sh && DESTDIR=/out /scripts/install-extest.sh && DESTDIR=/out /scripts/gen-schedulers.sh
 
 FROM base
 ARG GIT_SHA=unknown
