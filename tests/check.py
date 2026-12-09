@@ -26,6 +26,14 @@ for f in sorted((root / ".github/workflows").glob("*.y*ml")):
     except yaml.YAMLError as e:
         fail(f"{f.name}: {e}")
 
+# the sign job must not inherit the implicit success() over its transitive needs (`promote` is skipped on every testing push)
+_jobs = yaml.safe_load((root / ".github/workflows/build.yml").read_text())["jobs"]
+_cond = str(_jobs["sign"].get("if", ""))
+if "!cancelled()" not in _cond or "needs.build.result" not in _cond:
+    fail(f"build.yml: the sign job's `if` must contain !cancelled() and needs.build.result, got {_cond!r}")
+else:
+    print("ok sign condition:", _cond)
+
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
     try:
@@ -65,8 +73,63 @@ for f in files:
     k = d.get("kargs")
     if not isinstance(k, list) or not k or not all(isinstance(x, str) for x in k) or set(d) - {"kargs", "match-architectures"}:
         fail(f"{f.name}: expected top-level `kargs = [\"a=b\"]` (not `[kargs] append`), got {d}")
+    elif any(re.search(r"\s", x) for x in k):
+        fail(f"{f.name}: a karg contains whitespace: {k}")
     else:
         print("ok kargs:", f.name, k)
+
+# sysctl.d drop-ins: `key = value` lines (comments and blanks allowed), no key twice within a file
+files = sorted((root / "sysctl.d").glob("*.conf"))
+if not files:
+    fail("no sysctl.d/*.conf")
+seen = {}
+for f in files:
+    keys = []
+    for n, line in enumerate(f.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        m = re.fullmatch(r"([a-z0-9_]+(?:\.[a-z0-9_-]+)+)\s*=\s*(\S.*)", line)
+        if not m:
+            fail(f"{f.name}:{n}: not `key = value`: {line!r}")
+            continue
+        keys.append(m.group(1))
+        if m.group(1) in seen and seen[m.group(1)] != f.name:
+            fail(f"{f.name}:{n}: key {m.group(1)} also set in {seen[m.group(1)]}")
+        seen[m.group(1)] = f.name
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        fail(f"{f.name}: keys listed twice: {dup}")
+    elif keys:
+        print("ok sysctl:", f.name, len(keys), "keys")
+
+# limits.d drop-ins: `<domain> <type> <item> <value>` lines
+for f in sorted((root / "limits.d").glob("*.conf")):
+    for n, line in enumerate(f.read_text().splitlines(), 1):
+        line = line.strip()
+        if line and not line.startswith("#") and not re.fullmatch(r"\S+\s+(soft|hard|-)\s+\w+\s+\S+", line):
+            fail(f"{f.name}:{n}: not a limits.conf line: {line!r}")
+    print("ok limits:", f.name)
+
+# the octarine-bins pin: tag for humans, digest binds; the public key is committed
+cf = (root / "Containerfile").read_text()
+tag = re.search(r"^ARG BINS_TAG=(\S+)$", cf, re.M)
+dig = re.search(r"^ARG BINS_DIGEST=(\S+)$", cf, re.M)
+img = re.search(r"^ARG BINS_IMAGE=(\S+)$", cf, re.M)
+if not (tag and dig and re.fullmatch(r"sha256:[0-9a-f]{64}", dig.group(1))):
+    fail("Containerfile: BINS_TAG or BINS_DIGEST missing or malformed")
+elif not img or img.group(1) != "ghcr.io/redcodeworks/octarine-bins:${BINS_TAG}@${BINS_DIGEST}":
+    fail(f"Containerfile: BINS_IMAGE must be tag@digest of ghcr.io/redcodeworks/octarine-bins, got {img and img.group(1)}")
+else:
+    print("ok bins pin:", tag.group(1), dig.group(1)[:19])
+if "BEGIN PUBLIC KEY" not in (root / "keys/octarine-bins.pub").read_text():
+    fail("keys/octarine-bins.pub is not a public key")
+for f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec").glob("*")):
+    r = subprocess.run(["bash", "-n", str(f)], capture_output=True, text=True)
+    if r.returncode:
+        fail(f"bash -n {f.name}: {r.stderr.strip()}")
+    else:
+        print("ok bash -n:", f.name)
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)

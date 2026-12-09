@@ -85,6 +85,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Maximize build space
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+      - name: Install Cosign (octarine-bins pin)
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Verify the pinned octarine-bins image with its own key
+        run: |
+          digest=$(sed -n 's/^ARG BINS_DIGEST=//p' Containerfile)
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::BINS_DIGEST in the Containerfile is missing or malformed"; exit 1; }
+          ref="ghcr.io/redcodeworks/octarine-bins@${digest}"
+          cosign verify --key keys/octarine-bins.pub "${ref}" > /dev/null || { echo "::error::the signature of ${ref} does not verify with keys/octarine-bins.pub"; exit 1; }
+          echo "octarine-bins pinned: ${ref} (signature valid)"
       - name: Build
         env:
           GIT_SHA: ${{ github.sha }}
@@ -106,6 +117,39 @@ jobs:
           test "${rev}" = "${GITHUB_SHA}" || { echo "revision label '${rev}' != ${GITHUB_SHA}"; exit 1; }
           test -n "${ver}" || { echo "inherited org.opencontainers.image.version is empty"; exit 1; }
           echo "revision label: ${rev}; upstream version: ${ver}"
+      - name: Check the sched_ext files are in the built image (paths, unit, rule, glibc versions, shared libraries)
+        run: |
+          c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")
+          t=/tmp/scx-image
+          mkdir -p "${t}/usr/libexec" "${t}/usr/share" "${t}/usr/bin" "${t}/usr/lib/systemd/system" "${t}/usr/lib/systemd/system-preset" "${t}/usr/share/polkit-1/rules.d"
+          cp_out() { podman cp "${c}:$1" "${t}$2"; }
+          cp_out /usr/libexec/dakota-layers /usr/libexec/
+          cp_out /usr/share/dakota-layers /usr/share/
+          cp_out /usr/share/licenses/dakota-layers-scx /usr/share/ 2>/dev/null || true
+          cp_out /usr/lib/systemd/system/scx@.service /usr/lib/systemd/system/
+          cp_out /usr/lib/systemd/system-preset/00-dakota-layers-scx.preset /usr/lib/systemd/system-preset/
+          cp_out /usr/share/polkit-1/rules.d/50-dakota-layers-scx.rules /usr/share/polkit-1/rules.d/
+          for n in $(cut -f1 "${t}/usr/share/dakota-layers/schedulers.tsv"); do
+            cp_out "/usr/bin/${n}" /usr/bin/
+            cp_out "/usr/lib/systemd/system/scx@${n#scx_}.service.d" /usr/lib/systemd/system/
+          done
+          python3 -I tests/check_scx_tree.py "${t}"
+          # shared libraries: let Dakota's own dynamic loader resolve each binary inside the image (no shell is assumed, so the loader
+          # is the entrypoint; --list loads nothing and runs nothing). Reported as an error only when a library is "not found".
+          loader=""
+          for l in /usr/lib64/ld-linux-x86-64.so.2 /usr/lib/ld-linux-x86-64.so.2 /usr/lib/x86_64-linux-gnu/ld-linux-x86-64.so.2; do
+            podman cp "${c}:${l}" /tmp/ld-probe 2>/dev/null && { loader=${l}; break; }
+          done
+          if [ -z "${loader}" ]; then
+            echo "::warning::no dynamic loader found at the usual paths, shared libraries of the scx binaries not checked"
+          else
+            for n in $(cut -f1 "${t}/usr/share/dakota-layers/schedulers.tsv"); do
+              out=$(podman run --rm --entrypoint "[\"${loader}\",\"--list\",\"/usr/bin/${n}\"]" "${IMAGE}:build") || { echo "${out}"; echo "::error::${loader} --list failed for ${n}"; exit 1; }
+              echo "${out}"
+              if grep -q 'not found' <<<"${out}"; then echo "::error::${n} needs shared libraries that Dakota does not have"; exit 1; fi
+            done
+          fi
+          podman rm "${c}" > /dev/null
       - name: Login to GHCR
         if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/testing'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -132,7 +176,7 @@ jobs:
   sign:
     name: Sign image
     needs: build
-    if: needs.build.outputs.digest != ''
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.digest != '' }}
     runs-on: ubuntu-latest
     environment: signing
     permissions:

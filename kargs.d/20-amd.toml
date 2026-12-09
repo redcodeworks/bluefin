@@ -1,0 +1,3 @@
+# iommu=pt: AMD-Vi passthrough mode, only matters for device passthrough (VMs), asked for explicitly.
+# amdgpu.ppfeaturemask: default 0xfff7bfff with the overdrive bit 0x4000 ORed in (tools such as LACT); not 0xffffffff, which sets every bit.
+kargs = ["iommu=pt", "amdgpu.ppfeaturemask=0xfff7ffff"]
