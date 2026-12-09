@@ -118,11 +118,13 @@ if [[ -r "${ext}" ]]; then steam_env+=("LD_PRELOAD=${ext}"); fi
 
 # what runs in the box: the x11 dir fix when the helper exists, the host name (a renamed host would make Steam's window look remote), then gamescope
 prep='{ [ ! -x /usr/local/bin/steambox-x11-fix ] || sudo -n /usr/local/bin/steambox-x11-fix; }; sudo -n hostname "$(cat /run/host/etc/hostname)" 2>/dev/null || true; '
-# gamescope's libseat needs a logind seat, and the box has neither the host's system bus nor the session variables (distrobox does not forward them): pass the session
-# variables of this GDM session (validated, only those that are set), point the box at the host's system bus when the box has none of its own, and name the logind backend
+# gamescope's libseat needs a logind seat. Two things are missing in the box: the session variables (distrobox does not forward them) and the system bus socket
+# /run/dbus/system_bus_socket (only the host's exists, at /run/host/run/dbus/system_bus_socket). gamescope has a FILE CAPABILITY (setcap cap_sys_nice), so it runs in
+# secure-exec mode (AT_SECURE) and libsystemd's sd-bus reads DBUS_SYSTEM_BUS_ADDRESS with secure_getenv, i.e. ignores it: only a real path works. So, inside the box,
+# when it has no system bus of its own and the host's socket exists, link it with `sudo -n` (the link lives in the box's /run and is made again at every session start).
 box_bus=${DAKOTA_STEAMOS_BOX_BUS:-/run/dbus/system_bus_socket}
 host_bus=${DAKOTA_STEAMOS_HOST_BUS:-/run/host/run/dbus/system_bus_socket}
-bus_prep="if [ ! -S ${box_bus} ] && [ -S ${host_bus} ]; then export DBUS_SYSTEM_BUS_ADDRESS=unix:path=${host_bus}; fi; "
+bus_prep="if [ ! -S ${box_bus} ] && [ -S ${host_bus} ]; then timeout 10 sudo -n sh -c 'mkdir -p ${box_bus%/*} && ln -sfn ${host_bus} ${box_bus}' || echo \"${tag}: could not link ${host_bus} to ${box_bus} in the box (sudo -n sh -c failed): libseat will not find logind\" >&2; fi; "
 seat_env=(LIBSEAT_BACKEND=logind)
 # seat_var NAME REGEX: pass NAME from this environment when it is set and matches REGEX; a malformed value is logged and left out
 seat_var() {
@@ -136,7 +138,7 @@ seat_var XDG_VTNR '^[0-9]+$'
 seat_var XDG_SESSION_TYPE '^[a-z0-9]+$'
 if on STEAMOS_DEBUG; then
 	seat_env+=(LIBSEAT_LOGLEVEL=debug)
-	log "debug: environment passed to gamescope: ${seat_env[*]} (box bus: DBUS_SYSTEM_BUS_ADDRESS=unix:path=${host_bus} when ${box_bus} is missing and ${host_bus} exists)"
+	log "debug: environment passed to gamescope: ${seat_env[*]} (the box's system bus: ${box_bus} is linked to ${host_bus} when it is missing and the host's exists)"
 fi
 printf -v gs_q '%q ' "${args[@]}"
 printf -v env_q '%q ' "${steam_env[@]}"
@@ -211,7 +213,7 @@ done
 trap - TERM INT HUP
 log "gamescope ended (exit ${rc})"
 if [[ "${rc}" -ne 0 && $((SECONDS - started)) -le 5 ]]; then
-	log "gamescope exited with ${rc} within 5 seconds of starting: it did not come up. See: journalctl -b -t ${tag} and the gdm-wayland-session lines (set STEAMOS_DEBUG=1 for libseat's debug output)"
+	log "gamescope exited with ${rc} within 5 seconds of starting: it did not come up. See: journalctl -b -t ${tag} and the gdm-wayland-session lines (a 'could not link' line there means sudo -n sh -c failed in the box; set STEAMOS_DEBUG=1 for libseat's debug output)"
 fi
 if [[ -n "${sched_pid}" ]]; then
 	wait "${sched_pid}" 2>/dev/null
