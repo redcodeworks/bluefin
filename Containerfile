@@ -14,6 +14,8 @@ RUN mkdir /out && python3 /add-policy-rule.py /in/policy.json /out/policy.json \
 FROM base
 ARG GIT_SHA=unknown
 COPY kargs.d/ /usr/lib/bootc/kargs.d/
+COPY sysctl.d/ /usr/lib/sysctl.d/
+COPY limits.d/ /etc/security/limits.d/
 COPY cosign.pub /etc/pki/containers/redcodeworks-dakota-layers.pub
 COPY registries.d/redcodeworks-dakota-layers.yaml /etc/containers/registries.d/redcodeworks-dakota-layers.yaml
 COPY --from=policy /out/policy.json /etc/containers/policy.json
