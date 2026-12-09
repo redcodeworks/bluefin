@@ -77,3 +77,10 @@ scheduler *args:
     d=/usr/share/dakota-layers
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/scheduler.sh" "$@"
+
+# Install the rootless datastore and kafka pod units into your home (install, status, remove)
+[group('Setup')]
+[positional-arguments]
+datastore *args:
+    #!/usr/bin/env bash
+    exec bash /usr/share/dakota-layers/lib/datastore.sh "$@"
