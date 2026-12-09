@@ -99,7 +99,9 @@ jobs:
           # builder.env is KEY=VALUE lines, parsed here and never sourced
           builder=$(sed -n 's/^BUILDER=//p' bins/builder.env)
           [[ "${builder}" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
-          podman build --timestamp 0 --target "${COMPONENT}" --build-arg BUILDER="${builder}" -f bins/Containerfile -t "component-${COMPONENT}" bins
+          llvm_url=$(sed -n 's/^LLVM_URL=//p' bins/builder.env)
+          llvm_sha=$(sed -n 's/^LLVM_SHA256=//p' bins/builder.env)
+          podman build --timestamp 0 --target "${COMPONENT}" --build-arg BUILDER="${builder}" --build-arg LLVM_URL="${llvm_url}" --build-arg LLVM_SHA256="${llvm_sha}" -f bins/Containerfile -t "component-${COMPONENT}" bins
           c=$(podman create --entrypoint '["/nonexistent"]' "component-${COMPONENT}")
           mkdir -p "/tmp/tree/${COMPONENT}"
           podman cp "${c}:/out/." "/tmp/tree/${COMPONENT}"
