@@ -1,0 +1,55 @@
+# The dakota-bins image: prebuilt binaries for the dakota-layers image, ONE multi-stage build (.github/workflows/bins.yml). The layout is the one
+# octarine-bins publishes (scripts/install-scx.sh of this repo reads /COMPONENTS, /scx and /extest unchanged): scx and extest are built in their own
+# stages from the freedesktop SDK 26.08 (the runtime Dakota is built from, glibc 2.44), digest-pinned in builder.env (CI passes it as
+# --build-arg BUILDER); the `assemble` stage puts them side by side and the final FROM scratch image holds /scx, /extest, a top-level LICENSES/, SOURCE,
+# BUILDINFO and COMPONENTS. Build context: this directory: `podman build --build-arg BUILDER=... --file bins/Containerfile bins`.
+# A failing stage fails the whole build: nothing is half built, nothing is published.
+ARG BUILDER
+
+# ---- sdk: the SDK image is itself the build root (its / is the freedesktop SDK). `flatpak run` cannot be used in a build (bwrap is refused: no user
+# namespaces), so the extensions are installed with `flatpak install` (needs no bwrap) and their files are put where the toolchain looks for them.
+FROM ${BUILDER} AS sdk
+RUN flatpak install -y --noninteractive flathub \
+        org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Extension.llvm22//26.08 \
+        org.freedesktop.Sdk.Compat.i386//26.08 org.freedesktop.Sdk.Extension.toolchain-i386//26.08 \
+    && rt=/var/lib/flatpak/runtime \
+    && mkdir -p /usr/lib/sdk \
+    && ln -s ${rt}/org.freedesktop.Sdk.Extension.rust-stable/x86_64/26.08/active/files /usr/lib/sdk/rust-stable \
+    && ln -s ${rt}/org.freedesktop.Sdk.Extension.llvm22/x86_64/26.08/active/files /usr/lib/sdk/llvm22 \
+    && ln -s ${rt}/org.freedesktop.Sdk.Extension.toolchain-i386/x86_64/26.08/active/files /usr/lib/sdk/toolchain-i386 \
+    && ln -s ${rt}/org.freedesktop.Sdk.Compat.i386/x86_64/26.08/active/files /usr/lib/i386-linux-gnu
+ENV PATH=/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin:/usr/lib/sdk/toolchain-i386/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# the 32-bit target of extest: Rust's linker is the SDK's i686 gcc
+ENV CARGO_TARGET_I686_UNKNOWN_LINUX_GNU_LINKER=i686-unknown-linux-gnu-gcc
+
+# ---- scx
+FROM sdk AS scx
+COPY lib /binaries/lib
+COPY scx /binaries/scx
+RUN /binaries/lib/fetch-source.sh /binaries/scx/upstream.env /src
+RUN STAGE_SH=/binaries/lib/stage.sh /binaries/scx/build.sh /binaries/scx/schedulers.tsv /binaries/scx/upstream.env /src /out
+
+# ---- extest
+FROM sdk AS extest
+COPY lib /binaries/lib
+COPY extest /binaries/extest
+RUN /binaries/lib/fetch-source.sh /binaries/extest/upstream.env /src
+RUN STAGE_SH=/binaries/lib/stage.sh /binaries/extest/build.sh /binaries/extest/upstream.env /src /out
+
+# ---- assemble: one directory per component, the union of licenses, the combined SOURCE and BUILDINFO, the COMPONENTS list, the glibc check
+FROM sdk AS assemble
+ARG MAX_GLIBC
+COPY --from=scx /out /out/scx
+COPY --from=extest /out /out/extest
+COPY components.tsv lib/assemble.sh lib/check-glibc.sh /
+RUN /assemble.sh /out /components.tsv && /check-glibc.sh /out "${MAX_GLIBC}"
+
+FROM scratch
+# No per-build value (version, revision, date) goes into the image: it would change the digest of identical content; the build is identified by its registry tags.
+COPY --from=assemble /out /
+LABEL maintainer="redcodeworks/dakota-layers" \
+      org.opencontainers.image.authors="redcodeworks" \
+      org.opencontainers.image.title="dakota-bins" \
+      org.opencontainers.image.description="Prebuilt binaries for dakota-layers (sched_ext schedulers, libextest.so), built with the freedesktop SDK" \
+      org.opencontainers.image.url="https://github.com/redcodeworks/dakota-layers" \
+      org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers"

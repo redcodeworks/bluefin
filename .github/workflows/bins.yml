@@ -1,16 +1,180 @@
 name: Dakota binaries image
+# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx and extest, built with the freedesktop SDK), a files-only image the main image will consume by digest.
+# Pull request (paths bins/** and this file): builds and checks the image, pushes and signs nothing.
+# testing push: builds only when the inputs changed (the inputs tag `inputs-<hash>` of the bins/ tree and this workflow does not point at the signed `testing`
+#   image); pushes `<date>-<sha>` and `inputs-<hash>`, then the sign job signs the digest and only then moves `testing` to it.
+# main push: retags the signed `testing` image to `latest` (no rebuild; fails unless testing verifies with bins/dakota-bins.pub).
+# Manual dispatch: always builds (on testing it also publishes and signs, on main it promotes, on another ref it only validates).
 on:
   pull_request:
     branches: [testing]
     paths: ['bins/**', '.github/workflows/bins.yml']
-permissions:
-  contents: read
+  push:
+    branches: [testing, main]
+  workflow_dispatch:
+
+env:
+  IMAGE: ghcr.io/redcodeworks/dakota-bins
+
+concurrency:
+  group: bins-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions: {}
+
 jobs:
-  probe:
-    name: Probe the SDK
+  build:
+    name: Build the binaries image
+    if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      published: ${{ steps.push.outputs.published }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - run: podman build --no-cache -f bins/Containerfile.probe bins 2>&1 | tail -250
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Login to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Inputs hash and skip decision
+        id: plan
+        run: |
+          set -uo pipefail
+          # the inputs of the build: every tracked file of bins/ and this workflow
+          h=$(git ls-files -z bins .github/workflows/bins.yml | xargs -0 sha256sum | sha256sum | cut -c1-16)
+          echo "tag=inputs-${h}" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          [ "${GITHUB_EVENT_NAME}" = push ] && [ "${GITHUB_REF}" = refs/heads/testing ] || { echo "not a testing push: building"; exit 0; }
+          tested=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:testing" 2>/dev/null) || { echo "no testing image yet: building"; exit 0; }
+          built=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:inputs-${h}" 2>/dev/null) || { echo "no build of these inputs yet: building"; exit 0; }
+          [ "${tested}" = "${built}" ] || { echo "testing (${tested}) is not the build of these inputs (${built}): building"; exit 0; }
+          cosign verify --key bins/dakota-bins.pub "${IMAGE}@${tested}" > /dev/null 2>&1 || { echo "testing does not verify: building"; exit 0; }
+          echo "testing is the signed build of inputs-${h}: nothing to build"
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+      - name: Maximize build space
+        if: steps.plan.outputs.skip != 'true'
+        uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
+      - name: Build
+        if: steps.plan.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          # builder.env is KEY=VALUE lines, parsed here and never sourced
+          builder=$(sed -n 's/^BUILDER=//p' bins/builder.env)
+          max=$(sed -n 's/^MAX_GLIBC=//p' bins/builder.env)
+          [[ "${builder}" =~ @sha256:[0-9a-f]{64}$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
+          podman build --timestamp 0 --build-arg BUILDER="${builder}" --build-arg MAX_GLIBC="${max}" -f bins/Containerfile -t "${IMAGE}:build" bins
+      - name: Check the layout and that the dakota-layers installer accepts it
+        if: steps.plan.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")
+          mkdir /tmp/bins-tree
+          podman cp "${c}:/." /tmp/bins-tree
+          podman rm "${c}" > /dev/null
+          cd /tmp/bins-tree
+          ls -l . scx extest
+          grep -qx scx COMPONENTS && grep -qx extest COMPONENTS
+          test -s SOURCE && test -s BUILDINFO && test -d LICENSES
+          test -s scx/schedulers.tsv && test -s extest/lib64/libextest.so
+          if test -s extest/lib/libextest.so; then echo "extest: x86_64 and i686"; else echo "::warning::no i686 libextest.so"; fi
+          cat BUILDINFO | head -40
+          cd "${GITHUB_WORKSPACE}"
+          # the main image's installer must work unchanged on this layout
+          BINARIES_ROOT=/tmp/bins-tree SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/install-scx.sh
+          SCX_SRC=scx DESTDIR=/tmp/bins-install scripts/gen-schedulers.sh
+          python3 -I tests/check_scx_tree.py /tmp/bins-install
+      - name: Push
+        id: push
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/testing' && steps.plan.outputs.skip != 'true'
+        run: |
+          set -euo pipefail
+          day=$(date -u +%Y%m%d)
+          for tag in "${day}-${GITHUB_SHA::7}" "${{ steps.plan.outputs.tag }}"; do
+            podman tag "${IMAGE}:build" "${IMAGE}:${tag}"
+            podman push --digestfile=/tmp/digestfile "${IMAGE}:${tag}"
+          done
+          echo "digest=$(< /tmp/digestfile)" >> "$GITHUB_OUTPUT"
+          echo "published=true" >> "$GITHUB_OUTPUT"
+
+  # the signing key is the secret BINS_SIGNING_SECRET of the `signing` environment (not the key of the main image)
+  sign:
+    name: Sign the binaries image and move testing
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.build.outputs.published == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: signing
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Sign the digest, verify it, then move testing
+        env:
+          COSIGN_EXPERIMENTAL: false
+          COSIGN_PRIVATE_KEY: ${{ secrets.BINS_SIGNING_SECRET }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          set -euo pipefail
+          # old bundle format on purpose, same flags as the main image
+          cosign sign -y --new-bundle-format=false --use-signing-config=false --key env://COSIGN_PRIVATE_KEY "${IMAGE}@${DIGEST}"
+          cosign verify --key bins/dakota-bins.pub "${IMAGE}@${DIGEST}" > /dev/null
+          skopeo copy --preserve-digests "docker://${IMAGE}@${DIGEST}" "docker://${IMAGE}:testing"
+          cosign verify --key bins/dakota-bins.pub "${IMAGE}:testing" > /dev/null
+          echo "testing is ${DIGEST}, signed"
+
+  promote:
+    name: Promote the tested binaries image
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.5'
+      - name: Retag the signed testing image to latest
+        run: |
+          set -euo pipefail
+          digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:testing") || { echo "::error::no ${IMAGE}:testing to promote"; exit 1; }
+          cosign verify --key bins/dakota-bins.pub "${IMAGE}@${digest}" > /dev/null || { echo "::error::testing (${digest}) does not verify with bins/dakota-bins.pub"; exit 1; }
+          skopeo copy --preserve-digests "docker://${IMAGE}@${digest}" "docker://${IMAGE}:latest"
+          cosign verify --key bins/dakota-bins.pub "${IMAGE}:latest" > /dev/null
+          echo "latest is ${digest}"

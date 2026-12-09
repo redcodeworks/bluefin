@@ -1,4 +1,0 @@
-FROM ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08@sha256:4af4be9319276c61228212d1c712c8492e8825def18db7bdd5a88af51bb78e60 AS probe
-RUN flatpak remote-ls flathub --runtime --columns=application,branch 2>&1 | grep -i '26.08' | grep -i 'Sdk.Extension\|Sdk.Compat\|bpf\|llvm\|clang' | head -60
-RUN flatpak remote-ls flathub --runtime --columns=application,branch 2>&1 | grep -i 'llvm' | head -20
-RUN flatpak install -y --noninteractive flathub org.freedesktop.Sdk.Extension.rust-stable//26.08 org.freedesktop.Sdk.Compat.i386//26.08 org.freedesktop.Sdk.Extension.toolchain-i386//26.08 >/dev/null 2>&1; e=/var/lib/flatpak/runtime/org.freedesktop.Sdk.Extension.toolchain-i386/x86_64/26.08/active/files; ls $e/bin | grep -v gp- ; ls $e/lib $e/libexec | head -30; echo 'int main(){return 0;}' > /t.c; gcc -m32 /t.c -o /t32 2>&1 | head -5; ls /usr/lib/gcc/x86_64-unknown-linux-gnu/*/32 2>&1 | head -3
