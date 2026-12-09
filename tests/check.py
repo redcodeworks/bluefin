@@ -101,6 +101,26 @@ for f in sorted((root / "limits.d").glob("*.conf")):
             fail(f"{f.name}:{n}: not a limits.conf line: {line!r}")
     print("ok limits:", f.name)
 
+# the octarine-bins pin: tag for humans, digest binds; the public key is committed
+cf = (root / "Containerfile").read_text()
+tag = re.search(r"^ARG BINS_TAG=(\S+)$", cf, re.M)
+dig = re.search(r"^ARG BINS_DIGEST=(\S+)$", cf, re.M)
+img = re.search(r"^ARG BINS_IMAGE=(\S+)$", cf, re.M)
+if not (tag and dig and re.fullmatch(r"sha256:[0-9a-f]{64}", dig.group(1))):
+    fail("Containerfile: BINS_TAG or BINS_DIGEST missing or malformed")
+elif not img or img.group(1) != "ghcr.io/redcodeworks/octarine-bins:${BINS_TAG}@${BINS_DIGEST}":
+    fail(f"Containerfile: BINS_IMAGE must be tag@digest of ghcr.io/redcodeworks/octarine-bins, got {img and img.group(1)}")
+else:
+    print("ok bins pin:", tag.group(1), dig.group(1)[:19])
+if "BEGIN PUBLIC KEY" not in (root / "keys/octarine-bins.pub").read_text():
+    fail("keys/octarine-bins.pub is not a public key")
+for f in sorted((root / "scripts").glob("*.sh")) + sorted((root / "scx/libexec").glob("*")):
+    r = subprocess.run(["bash", "-n", str(f)], capture_output=True, text=True)
+    if r.returncode:
+        fail(f"bash -n {f.name}: {r.stderr.strip()}")
+    else:
+        print("ok bash -n:", f.name)
+
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
 if not m or m.group(1) != "ghcr.io/projectbluefin/dakota:stable":
