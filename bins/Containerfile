@@ -25,6 +25,9 @@ FROM sdk AS scx
 COPY lib /binaries/lib
 COPY scx /binaries/scx
 RUN /binaries/lib/fetch-source.sh /binaries/scx/upstream.env /src
+# diagnostics only (never fails): does this clang have the BPF backend and know the options scx passes?
+RUN clang --version | head -2; clang --print-targets | grep -i bpf || echo 'NO bpf target in this clang'; \
+    clang -mllvm --help-hidden 2>&1 | grep -E 'disable-(ldsx|gotox)' || echo 'neither disable-ldsx nor disable-gotox is known'; true
 RUN STAGE_SH=/binaries/lib/stage.sh /binaries/scx/build.sh /binaries/scx/schedulers.tsv /binaries/scx/upstream.env /src /out
 
 # ---- extest
@@ -32,4 +35,5 @@ FROM sdk AS extest
 COPY lib /binaries/lib
 COPY extest /binaries/extest
 RUN /binaries/lib/fetch-source.sh /binaries/extest/upstream.env /src
+RUN /binaries/extest/prepare-i686.sh
 RUN STAGE_SH=/binaries/lib/stage.sh /binaries/extest/build.sh /binaries/extest/upstream.env /src /out
