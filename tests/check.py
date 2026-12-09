@@ -407,6 +407,24 @@ if _r.returncode:
     fail(f"sh -n gamemode-profile: {_r.stderr.strip()}")
 print("ok gamemode install: copy, hooks, wrapper")
 
+# runner cleanup is only a fallback: the cleanup action runs only when the disk check says low, and the free space after the build is reported
+for _wf in ("bins.yml",):
+    _y = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
+    for _jn, _job in _y["jobs"].items():
+        _steps = _job.get("steps", [])
+        _idx = [i for i, st in enumerate(_steps) if str(st.get("uses", "")).startswith("ublue-os/remove-unwanted-software@")]
+        if not _idx:
+            continue
+        _i = _idx[0]
+        _d = [k for k, st in enumerate(_steps) if st.get("id") == "disk"]
+        if len(_idx) != 1 or str(_steps[_i].get("if", "")).strip() != "steps.disk.outputs.low == 'true'" or not _d or _d[0] >= _i or "low=" not in _steps[_d[0]].get("run", ""):
+            fail(f"{_wf} job {_jn}: the cleanup action must run only on `steps.disk.outputs.low == 'true'` after a disk check step (id disk)")
+        _post = [st for st in _steps[_i + 1:] if "GITHUB_STEP_SUMMARY" in st.get("run", "") and "::warning::" in st.get("run", "") and "df " in st.get("run", "")]
+        if not _post:
+            fail(f"{_wf} job {_jn}: no post-build step that reports the free space (summary and ::warning::)")
+        else:
+            print("ok conditional cleanup:", _wf, _jn)
+
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
 if not m or m.group(1) != "ghcr.io/projectbluefin/dakota:stable":
