@@ -27,7 +27,7 @@ sudo bootc switch --enforce-container-sigpolicy ghcr.io/redcodeworks/dakota-laye
 ```
 
 Back out: pick the previous entry in the boot menu, or `sudo bootc rollback` and reboot; then
-`sudo bootc switch ghcr.io/projectbluefin/dakota:latest` to follow upstream again.
+`sudo bootc switch ghcr.io/projectbluefin/dakota:stable` to follow upstream again.
 
 The karg `nox.layer_test=1` is unknown to the kernel on purpose: it is harmless and shows in `/proc/cmdline`.
 File format per bootc docs and the image's own files: `kargs = [...]` (not `[kargs] append`).

@@ -1,5 +1,5 @@
 # Derived Bluefin Dakota image: only adds files (no packages: Dakota has no rpm/dnf and may have no shell).
-ARG BASE=ghcr.io/projectbluefin/dakota:latest
+ARG BASE=ghcr.io/projectbluefin/dakota:stable
 
 FROM ${BASE} AS base
 
