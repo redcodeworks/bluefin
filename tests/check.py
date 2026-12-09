@@ -318,7 +318,7 @@ xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml")
 
 # ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our five recipes, none colliding with Dakota's, scripts parse, no /home paths
 _just = root / "system_files/usr/share/ublue-os/just/60-custom.just"
-_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup", "scheduler"}
+_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup", "scheduler", "steamos-session"}
 _dakota = {"benchmark", "bios", "bios-info", "bluefin-apps", "bluefin-cli", "changelogs", "check-anticheat", "clean-system", "confirm", "device-info", "devmode", "dx-group",
            "enroll-secure-boot-key", "file-issue", "flutter", "kargs", "manage-virtualization", "mount-drive", "rebase-helper", "report", "reseal-tpm-unlock",
            "secure-boot-status", "setup-virtualization", "update", "verify"}
@@ -334,8 +334,8 @@ elif set(_rj.stdout.split()) != _ours or len(_rj.stdout.split()) != len(_ours):
 else:
     print("ok just --summary:", _rj.stdout.strip())
 _sh = sorted((root / "system_files/usr/share/dakota-layers/lib").glob("*.sh"))
-if len(_sh) != 7:
-    fail(f"expected 7 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
+if len(_sh) != 8:
+    fail(f"expected 8 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
 for _f in _sh:
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
@@ -436,6 +436,41 @@ for _wf in ("bins.yml", "build.yml"):
             fail(f"{_wf} job {_jn}: no post-build step that reports the free space (summary and ::warning::)")
         else:
             print("ok conditional cleanup:", _wf, _jn)
+
+# no Quadlets in this repo: they live in the oss-lakehouse repo (Kevin, 2026-12-09)
+_qx = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and p.suffix in (".container", ".pod", ".volume", ".network", ".kube")]
+_qx += [str(p.relative_to(root)) for p in (root / "system_files").rglob("*") if "containers/systemd" in p.as_posix()]
+if _qx:
+    fail(f"Quadlets live in the oss-lakehouse repo, not here; Kevin 2026-12-09: {_qx}")
+
+# the SteamOS session: the two .desktop files, the executable scripts, and the behavior tests (scrubbed env, stubs, no forbidden tool)
+def _desktop(path):
+    c = configparser.ConfigParser(interpolation=None, strict=False)
+    c.optionxform = str
+    c.read(root / path)
+    return dict(c["Desktop Entry"]) if c.has_section("Desktop Entry") else {}
+_ss = _desktop("system_files/usr/share/wayland-sessions/steamos.desktop")
+for _k, _v in (("Name", "SteamOS"), ("Exec", "/usr/libexec/dakota-layers/steamos-session"), ("TryExec", "/usr/libexec/dakota-layers/steamos-session"),
+               ("Type", "Application"), ("DesktopNames", "gamescope")):
+    if _ss.get(_k) != _v:
+        fail(f"steamos.desktop: {_k} must be {_v!r}, got {_ss.get(_k)!r}")
+_se = _desktop("system_files/usr/share/applications/steamos-exit.desktop")
+for _k, _v in (("Name", "Exit SteamOS session"), ("Exec", "/usr/libexec/dakota-layers/steamos-exit"), ("Icon", "application-exit"), ("Terminal", "false"),
+               ("Type", "Application"), ("Categories", "Game;System;")):
+    if _se.get(_k) != _v:
+        fail(f"steamos-exit.desktop: {_k} must be {_v!r}, got {_se.get(_k)!r}")
+for _n in ("steamos-session", "steamos-exit"):
+    _gp = root / "system_files/usr/libexec/dakota-layers" / _n
+    if not _gp.stat().st_mode & 0o111:
+        fail(f"{_n} must be executable")
+    _r = subprocess.run(["bash", "-n", str(_gp)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n {_n}: {_r.stderr.strip()}")
+_r = subprocess.run(["bash", str(root / "tests/steamos-session.sh")], capture_output=True, text=True)
+if _r.returncode:
+    fail(f"tests/steamos-session.sh failed:\n{_r.stdout}{_r.stderr}")
+else:
+    print("ok steamos session:", len([l for l in _r.stdout.splitlines() if l.startswith("ok ")]), "scenario groups")
 
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)

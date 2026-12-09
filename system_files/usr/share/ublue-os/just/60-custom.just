@@ -77,3 +77,10 @@ scheduler *args:
     d=/usr/share/dakota-layers
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/scheduler.sh" "$@"
+
+# Write your display size and refresh rate for the SteamOS session (--help)
+[group('Gaming')]
+[positional-arguments]
+steamos-session *args:
+    #!/usr/bin/env bash
+    exec bash /usr/share/dakota-layers/lib/steamos-session.sh "$@"
