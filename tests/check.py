@@ -104,6 +104,19 @@ if not _comps:
 for _c in _comps:
     if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
         fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
+if "gamemode" not in _comps:
+    fail("bins/components.tsv must list gamemode")
+else:
+    _ge = dict(l.split("=", 1) for l in (root / "bins/gamemode/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
+    if _ge.get("UPSTREAM_REPO") != "FeralInteractive/gamemode" or not re.fullmatch(r"[0-9a-f]{40}", _ge.get("UPSTREAM_COMMIT", "")) or not _ge.get("UPSTREAM_TAG"):
+        fail(f"bins/gamemode/upstream.env: expected FeralInteractive/gamemode, a tag and a 40-hex commit, got {_ge}")
+    if not re.search(r"^FROM toolchain AS gamemode$", _bcf, re.M):
+        fail("bins/Containerfile: the gamemode stage must be FROM toolchain")
+    _gb = (root / "bins/gamemode/build.sh").read_text()
+    for _need in ("--force-fallback-for=inih", "-Dinih:default_library=static", "-Dwith-examples=false"):
+        if _need not in _gb:
+            fail(f"bins/gamemode/build.sh lacks {_need}")
+    print("ok gamemode component:", _ge.get("UPSTREAM_TAG"), _ge.get("UPSTREAM_COMMIT", "")[:12])
 for _f in sorted((root / "bins").rglob("*.sh")):
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
