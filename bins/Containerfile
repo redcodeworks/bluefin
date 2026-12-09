@@ -1,22 +1,12 @@
 # The component builds of the dakota-bins image (.github/workflows/bins.yml): one stage per component, each built by its own matrix job with
 # `podman build --target <component> --build-arg BUILDER=... --file bins/Containerfile bins` and independent of the others; the component's output tree
-# is /out of that stage. The stages share the `toolchain` stage: Ubuntu 26.04 (glibc 2.43, below Dakota's 2.44), digest-pinned in builder.env, with the apt packages
-# of toolchain-packages.txt. apt is not hermetic, so the exact installed versions are recorded in /usr/share/dakota-bins/packages.txt and printed in the log.
-# The final FROM scratch image is put together by Containerfile.image from the downloaded trees.
+# is /out of that stage. The stages share the `toolchain` stage: the published, signed dakota-builder image (Ubuntu 26.04, glibc 2.43, below Dakota's 2.44, with the
+# apt toolchain baked in by builder/Containerfile), pinned by digest in builder.env. The final FROM scratch image is put together by Containerfile.image.
 ARG BUILDER
 
 FROM ${BUILDER} AS toolchain
-ENV DEBIAN_FRONTEND=noninteractive
-COPY toolchain-packages.txt /toolchain-packages.txt
-RUN apt-get update \
-    && grep -vE '^[[:space:]]*(#|$)' /toolchain-packages.txt | xargs apt-get install -y --no-install-recommends \
-    && rm -rf /var/lib/apt/lists/* \
-    && mkdir -p /usr/share/dakota-bins \
-    && { echo "# $(. /etc/os-release; echo "${PRETTY_NAME}"), glibc $(ldd --version | head -1)"; \
-         dpkg-query -W -f='${binary:Package}\t${Version}\n' | sort; \
-         echo "# rustc: $(rustc --version)"; echo "# cargo: $(cargo --version)"; echo "# clang-22: $(clang-22 --version | head -1)"; \
-         echo "# bpftool: $(bpftool --version 2>&1 | head -1)"; } > /usr/share/dakota-bins/packages.txt \
-    && grep -E '^# ' /usr/share/dakota-bins/packages.txt \
+# the record of what the builder holds (dpkg-query versions plus rustc, cargo, clang-22, bpftool), for the build log; scx needs Rust >= 1.91
+RUN grep -E '^# ' /usr/share/dakota-builder/packages.txt \
     && rustc --version | awk '{split($2,v,"."); exit !(v[1]>1 || (v[1]==1 && v[2]>=91))}' || { echo "rustc is older than 1.91 (scx needs >= 1.91)"; exit 1; }
 
 # ---- scx

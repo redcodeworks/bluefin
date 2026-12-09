@@ -6,10 +6,10 @@ name: Dakota builder image
 on:
   pull_request:
     branches: [testing]
-    paths: ['builder/**', 'bins/builder.env', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
+    paths: ['builder/**', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
   push:
     branches: [testing]
-    paths: ['builder/**', 'bins/builder.env', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
+    paths: ['builder/**', 'bins/toolchain-packages.txt', '.github/workflows/builder.yml']
   workflow_dispatch:
 
 env:
@@ -46,9 +46,9 @@ jobs:
       - name: Build
         run: |
           set -euo pipefail
-          # bins/builder.env is KEY=VALUE lines, parsed here and never sourced
-          base=$(sed -n 's/^BUILDER=//p' bins/builder.env)
-          [[ "${base}" =~ @(sha256:[0-9a-f]{64})$ ]] || { echo "::error::BUILDER in bins/builder.env is not pinned by digest"; exit 1; }
+          # builder/base.env is KEY=VALUE lines, parsed here and never sourced
+          base=$(sed -n 's/^BUILDER_BASE=//p' builder/base.env)
+          [[ "${base}" =~ @(sha256:[0-9a-f]{64})$ ]] || { echo "::error::BUILDER_BASE in builder/base.env is not pinned by digest"; exit 1; }
           digest=${BASH_REMATCH[1]}
           podman build --timestamp 0 --build-arg BUILDER_BASE="${base}" --build-arg BASE_DIGEST="${digest}" -f builder/Containerfile -t "${IMAGE}:build" bins
           c=$(podman create --entrypoint '["/nonexistent"]' "${IMAGE}:build")

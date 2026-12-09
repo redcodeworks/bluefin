@@ -57,8 +57,8 @@ if not (root / "builder/Containerfile").is_file():
 
 # bins/: the builder is pinned by digest, every component of components.tsv has a stage and a directory, scripts parse
 _benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
-if not re.search(r"@sha256:[0-9a-f]{64}$", _benv.get("BUILDER", "")):
-    fail("bins/builder.env: BUILDER must be pinned by digest")
+if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _benv.get("BUILDER", "")):
+    fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
 if not re.fullmatch(r"\d+\.\d+", _benv.get("MAX_GLIBC", "")):
     fail("bins/builder.env: MAX_GLIBC missing")
 _bcf = (root / "bins/Containerfile").read_text()
@@ -74,8 +74,13 @@ for _f in sorted((root / "bins").rglob("*.sh")):
         fail(f"bash -n {_f.relative_to(root)}: {_r.stderr.strip()}")
 if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
     fail("bins/dakota-bins.pub is not a public key")
-if not _benv.get("BUILDER", "").startswith("docker.io/library/ubuntu:26.04@sha256:"):
-    fail("bins/builder.env: BUILDER must be docker.io/library/ubuntu:26.04 pinned by digest")
+if not re.fullmatch(r"docker\.io/library/ubuntu:26\.04@sha256:[0-9a-f]{64}", dict(l.split("=", 1) for l in (root / "builder/base.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l)).get("BUILDER_BASE", "")):
+    fail("builder/base.env: BUILDER_BASE must be docker.io/library/ubuntu:26.04 pinned by index digest")
+if "apt-get" in _bcf:
+    fail("bins/Containerfile: the toolchain stage must not install packages (they are baked into dakota-builder)")
+for _wf in ("bins.yml", "test.yml"):
+    if "cosign verify --key bins/dakota-bins.pub" not in (root / ".github/workflows" / _wf).read_text() or "dakota-builder@" not in (root / ".github/workflows" / _wf).read_text():
+        fail(f"{_wf}: the BUILDER digest must be verified with bins/dakota-bins.pub")
 _pk = [l.strip() for l in (root / "bins/toolchain-packages.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
 for _need in ("clang-22", "libbpf-dev", "rustc", "cargo"):
     if _need not in _pk:

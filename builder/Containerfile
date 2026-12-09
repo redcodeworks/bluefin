@@ -1,4 +1,4 @@
-# The dakota-builder image: the digest-pinned Ubuntu 26.04 base (BUILDER in bins/builder.env) plus the apt toolchain of bins/toolchain-packages.txt, installed ONCE here
+# The dakota-builder image: the digest-pinned Ubuntu 26.04 base (BUILDER_BASE in builder/base.env) plus the apt toolchain of bins/toolchain-packages.txt, installed ONCE here
 # and published and signed (.github/workflows/builder.yml). The same package list and base as the `toolchain` stage of bins/Containerfile (the matrix builds still use
 # that stage; switching them to this image by digest is a later layer). apt is not hermetic: the exact installed versions are recorded in
 # /usr/share/dakota-builder/packages.txt (dpkg-query lines plus the rustc, cargo, clang-22 and bpftool versions). Build context: bins/.
