@@ -31,7 +31,7 @@ user_dir=${DAKOTA_STEAMOS_USER_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.co
 drm_dir=${DAKOTA_STEAMOS_DRM:-/sys/class/drm}
 runfile=${XDG_RUNTIME_DIR:-/tmp}/dakota-steamos-session.run
 
-known=" SCREEN_WIDTH SCREEN_HEIGHT INTERNAL_WIDTH INTERNAL_HEIGHT CUSTOM_REFRESH_RATES ADAPTIVE_SYNC DRM_MODE OUTPUT_CONNECTOR ORIENTATION ENABLE_GAMESCOPE_HDR GAMESCOPE_HDR_NITS REFRESH_RATE MOUSE_SENSITIVITY UPSCALER GAMESCOPE_EXTRA_ARGS GAMESCOPE_SESSION_SCHED "
+known=" SCREEN_WIDTH SCREEN_HEIGHT INTERNAL_WIDTH INTERNAL_HEIGHT CUSTOM_REFRESH_RATES ADAPTIVE_SYNC DRM_MODE OUTPUT_CONNECTOR ORIENTATION ENABLE_GAMESCOPE_HDR GAMESCOPE_HDR_NITS REFRESH_RATE MOUSE_SENSITIVITY UPSCALER GAMESCOPE_EXTRA_ARGS GAMESCOPE_SESSION_SCHED STEAMOS_DEBUG "
 for k in ${known}; do unset "${k}"; done
 
 # load_file FILE: take the known variables out of one file
@@ -118,9 +118,30 @@ if [[ -r "${ext}" ]]; then steam_env+=("LD_PRELOAD=${ext}"); fi
 
 # what runs in the box: the x11 dir fix when the helper exists, the host name (a renamed host would make Steam's window look remote), then gamescope
 prep='{ [ ! -x /usr/local/bin/steambox-x11-fix ] || sudo -n /usr/local/bin/steambox-x11-fix; }; sudo -n hostname "$(cat /run/host/etc/hostname)" 2>/dev/null || true; '
+# gamescope's libseat needs a logind seat, and the box has neither the host's system bus nor the session variables (distrobox does not forward them): pass the session
+# variables of this GDM session (validated, only those that are set), point the box at the host's system bus when the box has none of its own, and name the logind backend
+box_bus=${DAKOTA_STEAMOS_BOX_BUS:-/run/dbus/system_bus_socket}
+host_bus=${DAKOTA_STEAMOS_HOST_BUS:-/run/host/run/dbus/system_bus_socket}
+bus_prep="if [ ! -S ${box_bus} ] && [ -S ${host_bus} ]; then export DBUS_SYSTEM_BUS_ADDRESS=unix:path=${host_bus}; fi; "
+seat_env=(LIBSEAT_BACKEND=logind)
+# seat_var NAME REGEX: pass NAME from this environment when it is set and matches REGEX; a malformed value is logged and left out
+seat_var() {
+	local v=${!1-}
+	[[ -n "${v}" ]] || return 0
+	if [[ "${v}" =~ $2 ]]; then seat_env+=("$1=${v}"); else log "ignoring $1='${v}' (unexpected format)"; fi
+}
+seat_var XDG_SESSION_ID '^[A-Za-z0-9]+$'
+seat_var XDG_SEAT '^seat[0-9]+$'
+seat_var XDG_VTNR '^[0-9]+$'
+seat_var XDG_SESSION_TYPE '^[a-z0-9]+$'
+if on STEAMOS_DEBUG; then
+	seat_env+=(LIBSEAT_LOGLEVEL=debug)
+	log "debug: environment passed to gamescope: ${seat_env[*]} (box bus: DBUS_SYSTEM_BUS_ADDRESS=unix:path=${host_bus} when ${box_bus} is missing and ${host_bus} exists)"
+fi
 printf -v gs_q '%q ' "${args[@]}"
 printf -v env_q '%q ' "${steam_env[@]}"
-inner="${prep}exec gamescope ${gs_q}-- env ${env_q}steam -steamos3 -gamepadui"
+printf -v seat_q '%q ' "${seat_env[@]}"
+inner="${prep}${bus_prep}exec env ${seat_q}gamescope ${gs_q}-- env ${env_q}steam -steamos3 -gamepadui"
 
 # The session scheduler: the library's `chosen` reads the user's GameMode file; here the choice is GAMESCOPE_SESSION_SCHED (skip, none or a registered scheduler)
 session_sched=skip
@@ -161,6 +182,7 @@ if [[ "${session_sched}" != skip ]]; then
 	with_lock scheduler_start &
 	sched_pid=$!
 fi
+started=${SECONDS}
 distrobox enter -n "${box}" -- sh -c "${inner}" &
 child=$!
 # the run file: wrapper pid and the child pid, for steamos-exit; removed again on exit when it is still ours
@@ -188,6 +210,9 @@ while kill -0 "${child}" 2>/dev/null; do
 done
 trap - TERM INT HUP
 log "gamescope ended (exit ${rc})"
+if [[ "${rc}" -ne 0 && $((SECONDS - started)) -le 5 ]]; then
+	log "gamescope exited with ${rc} within 5 seconds of starting: it did not come up. See: journalctl -b -t ${tag} and the gdm-wayland-session lines (set STEAMOS_DEBUG=1 for libseat's debug output)"
+fi
 if [[ -n "${sched_pid}" ]]; then
 	wait "${sched_pid}" 2>/dev/null
 	log "restoring the scheduler"
