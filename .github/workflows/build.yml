@@ -30,9 +30,11 @@ jobs:
       - name: Maximize build space
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
       - name: Build
+        env:
+          GIT_SHA: ${{ github.sha }}
         run: |
-          podman build --pull=always -t "${IMAGE}:build" .
-      - name: Check the derived image keeps its kernel arguments and carries the new policy rule
+          podman build --pull=always --build-arg GIT_SHA="${GIT_SHA}" -t "${IMAGE}:build" .
+      - name: Check the derived image keeps its kernel arguments and carries the new policy rule and its own revision label
         run: |
           # no shell in the image is assumed and rootless podman cannot mount an image: copy the two files out of a
           # container that is created but never started
@@ -42,6 +44,12 @@ jobs:
           podman cp "${c}:/etc/containers/policy.json" /tmp/check/
           podman rm "${c}" > /dev/null
           python3 -I -c "import json,sys; d=json.load(open('/tmp/check/policy.json')); r=d['transports']['docker'][sys.argv[1]]; assert r[0]['type']=='sigstoreSigned', r; print('policy rule:', r)" "${IMAGE}"
+          # own revision label equals this commit; the inherited upstream version label is kept
+          rev=$(podman inspect --format '{{ index .Config.Labels "io.redcodeworks.dakota-layers.revision" }}' "${IMAGE}:build")
+          ver=$(podman inspect --format '{{ index .Config.Labels "org.opencontainers.image.version" }}' "${IMAGE}:build")
+          test "${rev}" = "${GITHUB_SHA}" || { echo "revision label '${rev}' != ${GITHUB_SHA}"; exit 1; }
+          test -n "${ver}" || { echo "inherited org.opencontainers.image.version is empty"; exit 1; }
+          echo "revision label: ${rev}; upstream version: ${ver}"
       - name: Login to GHCR
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

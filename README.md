@@ -5,6 +5,15 @@ Kevin's local layer on top of Bluefin Dakota (`ghcr.io/projectbluefin/dakota`): 
 Built by GitHub Actions (PR: build only; `main`, daily 10:05 UTC and manual runs: push to
 `ghcr.io/redcodeworks/dakota-layers:latest` + date tag, then sign with cosign). The repo and the package are public.
 
+## Which revision am I running?
+
+The image carries its own label with the full commit SHA of this repo it was built from; the upstream Dakota labels
+(`org.opencontainers.image.version`, `...revision`) stay as Dakota set them:
+
+```
+skopeo inspect docker://ghcr.io/redcodeworks/dakota-layers:latest | grep -E 'dakota-layers.revision|image.version'
+```
+
 ## Signing
 
 `cosign.pub` is the public key; the private key is the `SIGNING_SECRET` secret of the `signing` environment (limited to `main`),
