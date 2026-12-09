@@ -1,0 +1,7 @@
+#%PAM-1.0
+# Local change: YubiKey touch for polkit prompts (same stack as octarine-os).
+auth       sufficient   pam_u2f.so cue nouserok origin=pam://sudo appid=pam://sudo
+auth       include      system-auth
+account    include      system-auth
+password   include      system-auth
+session    include      system-auth

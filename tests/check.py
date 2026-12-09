@@ -337,6 +337,30 @@ _jt = _just.read_text()
 if re.search(r"\$HOME|XDG_CONFIG_HOME", _jt):
     fail("60-custom.just must use the absolute /usr/share/dakota-layers paths")
 
+# pam-u2f patch: on the base fixtures the result equals the staged .local files byte for byte (kept as tests/fixtures/pam-*.expected), idempotent, fails without the anchor
+for _kind, _base_f, _exp in (("sudo", "pam-sudo.base", "pam-sudo.expected"), ("polkit-1", "pam-polkit-1.base", "pam-polkit-1.expected")):
+    _r, _o = _patch("pam-u2f", root / "tests/fixtures" / _base_f, _kind)
+    if _r.returncode:
+        fail(f"patch-etc.py pam-u2f {_kind}: {_r.stderr.strip()}")
+        continue
+    if _o.read_bytes() != (root / "tests/fixtures" / _exp).read_bytes():
+        fail(f"patch-etc.py pam-u2f {_kind}: result differs from tests/fixtures/{_exp}")
+    _r2, _o2 = _patch("pam-u2f", _o, _kind)
+    if _r2.returncode or _o2.read_bytes() != _o.read_bytes():
+        fail(f"patch-etc.py pam-u2f {_kind} is not idempotent")
+    _bad = pathlib.Path(tempfile.mkdtemp()) / "noanchor"
+    _bad.write_text("#%PAM-1.0\nauth required pam_deny.so\n")
+    if _patch("pam-u2f", _bad, _kind)[0].returncode == 0:
+        fail(f"patch-etc.py pam-u2f {_kind} must fail when the auth include line is missing")
+    if _kind == "sudo":
+        _bad.write_text("auth include system-auth\n")
+        if _patch("pam-u2f", _bad, _kind)[0].returncode == 0:
+            fail("patch-etc.py pam-u2f sudo must fail without pam_rootok.so before the anchor")
+    print("ok patch-etc pam-u2f:", _kind)
+_dr = root / "system_files/usr/lib/systemd/system/polkit-agent-helper@.service.d/10-u2f.conf"
+if not _dr.is_file() or "[Service]" not in _dr.read_text():
+    fail("polkit-agent-helper@.service.d/10-u2f.conf is missing or has no [Service] section")
+
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
 if not m or m.group(1) != "ghcr.io/projectbluefin/dakota:stable":
