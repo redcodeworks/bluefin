@@ -78,6 +78,39 @@ for f in files:
     else:
         print("ok kargs:", f.name, k)
 
+# sysctl.d drop-ins: `key = value` lines (comments and blanks allowed), no key twice within a file
+files = sorted((root / "sysctl.d").glob("*.conf"))
+if not files:
+    fail("no sysctl.d/*.conf")
+seen = {}
+for f in files:
+    keys = []
+    for n, line in enumerate(f.read_text().splitlines(), 1):
+        line = line.strip()
+        if not line or line[0] in "#;":
+            continue
+        m = re.fullmatch(r"([a-z0-9_]+(?:\.[a-z0-9_-]+)+)\s*=\s*(\S.*)", line)
+        if not m:
+            fail(f"{f.name}:{n}: not `key = value`: {line!r}")
+            continue
+        keys.append(m.group(1))
+        if m.group(1) in seen and seen[m.group(1)] != f.name:
+            fail(f"{f.name}:{n}: key {m.group(1)} also set in {seen[m.group(1)]}")
+        seen[m.group(1)] = f.name
+    dup = sorted({k for k in keys if keys.count(k) > 1})
+    if dup:
+        fail(f"{f.name}: keys listed twice: {dup}")
+    elif keys:
+        print("ok sysctl:", f.name, len(keys), "keys")
+
+# limits.d drop-ins: `<domain> <type> <item> <value>` lines
+for f in sorted((root / "limits.d").glob("*.conf")):
+    for n, line in enumerate(f.read_text().splitlines(), 1):
+        line = line.strip()
+        if line and not line.startswith("#") and not re.fullmatch(r"\S+\s+(soft|hard|-)\s+\w+\s+\S+", line):
+            fail(f"{f.name}:{n}: not a limits.conf line: {line!r}")
+    print("ok limits:", f.name)
+
 # the base image
 m = re.search(r"^ARG BASE=(\S+)$", (root / "Containerfile").read_text(), re.M)
 if not m or m.group(1) != "ghcr.io/projectbluefin/dakota:stable":
