@@ -466,6 +466,21 @@ else:
     print("ok scheduler hook behavior:", len([l for l in _r.stdout.splitlines() if l.startswith("ok ")]), "scenarios")
 print("ok gamemode install: copy, hooks, wrapper")
 
+# fuse2 in the main image: libraries, license, SOURCE and BUILDINFO from the pin; nothing else (no helper, no setuid file) is copied from the fuse2 tree
+for _l in ("COPY --from=binaries /fuse2/root/ /",
+           "COPY --from=binaries /fuse2/LICENSES/ /usr/share/licenses/dakota-layers-fuse2/",
+           "COPY --from=binaries /fuse2/SOURCE /fuse2/BUILDINFO /usr/share/licenses/dakota-layers-fuse2/"):
+    if not re.search("^" + re.escape(_l) + "$", _fin, re.M):
+        fail(f"Containerfile: the final stage must contain: {_l}")
+for _m in re.findall(r"^COPY --from=binaries (/fuse2/\S+)", _fin, re.M):
+    if not re.fullmatch(r"/fuse2/(root/|LICENSES/|SOURCE)", _m):
+        fail(f"Containerfile: unexpected fuse2 COPY source {_m}")
+if re.search(r"fusermount|mount\.fuse|ulockmgr_server", "\n".join(l for l in _fin.splitlines() if l.startswith(("COPY", "ADD")))):
+    fail("Containerfile: no fusermount, mount.fuse or ulockmgr_server may be copied into the image")
+if list((root / "system_files").rglob("*fusermount*")) + list((root / "system_files").rglob("mount.fuse*")):
+    fail("system_files must not add fusermount or mount.fuse")
+print("ok fuse2 install: libraries and licenses only")
+
 # runner cleanup is only a fallback: the cleanup action runs only when the disk check says low, and the free space after the build is reported
 for _wf in ("bins.yml", "build.yml"):
     _y = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
