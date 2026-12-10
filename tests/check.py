@@ -511,6 +511,58 @@ if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
     fail("bins/dakota-bins.pub is not a public key")
 print("ok bins:", _comps)
 
+# fetch hardening: retry of network errors only, a GitHub mirror for gitlab.gnome.org through the junction alias mapping, a test hook for the podman arguments
+_pjc = yaml.safe_load((root / "bins/bst/project.conf").read_text())
+if _pjc.get("aliases", {}).get("gnome") != "https://gitlab.gnome.org/GNOME/" or {"name": "github-gnome", "aliases": {"gnome": ["https://github.com/GNOME/"]}} not in _pjc.get("mirrors", []):
+    fail("bins/bst/project.conf: the alias gnome (gitlab.gnome.org/GNOME) and its GitHub mirror are required")
+if yaml.safe_load((root / "bins/bst/elements/dakota.bst").read_text())["config"].get("aliases") != {"gnome": "gnome"}:
+    fail("bins/bst/elements/dakota.bst: the junction must map Dakota's alias gnome to ours (config aliases gnome: gnome), or the mirror never reaches Dakota's sources")
+_lbs = (root / "bins/bst/local-build.sh").read_text()
+if '"${here}/retry.sh"' not in _lbs or "BST_PODMAN_ARGS" not in _lbs:
+    fail("bins/bst/local-build.sh must run podman through retry.sh and pass BST_PODMAN_ARGS to `podman run`")
+_rsh = root / "bins/bst/retry.sh"
+if not os.access(_rsh, os.X_OK):
+    fail("bins/bst/retry.sh must exist and be executable")
+else:
+    with tempfile.TemporaryDirectory() as _td:
+        _cnt = pathlib.Path(_td) / "n"
+        _stub = pathlib.Path(_td) / "stub.sh"
+        _stub.write_text(f'#!/bin/sh\nn=$(cat {_cnt} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {_cnt}\ncase "$MODE" in\n'
+                         f'  503) if [ "$n" -le "$FAILS" ]; then echo "FAILURE failed to fetch: unexpected http resp 503 for https://gitlab.gnome.org/GNOME/gnome-build-meta.git/info/refs"; exit 255; fi; echo built ;;\n'
+                         f'  compile) echo "error[E0425]: cannot find value in this scope"; exit 101 ;;\n  lfs) echo "Failed to checkout git ref abc"; exit 255 ;;\nesac\n')
+        _stub.chmod(0o755)
+        _env = {"PATH": "/usr/bin:/bin", "RETRY_BASE_SLEEP": "0"}
+        for _mode, _fails, _want_rc, _want_n in (("503", "2", 0, 3), ("503", "1000", 255, 5), ("compile", "0", 101, 1), ("lfs", "0", 255, 1)):
+            _cnt.write_text("0")
+            _r = subprocess.run([str(_rsh), str(_stub)], capture_output=True, text=True, env={**_env, "MODE": _mode, "FAILS": _fails})
+            if _r.returncode != _want_rc or _cnt.read_text().strip() != str(_want_n):
+                fail(f"bins/bst/retry.sh mode {_mode}/{_fails}: expected exit {_want_rc} after {_want_n} run(s), got {_r.returncode} after {_cnt.read_text().strip()}: {_r.stderr}")
+            if _mode == "503" and "gitlab.gnome.org" not in _r.stderr:
+                fail("bins/bst/retry.sh must print the host of the failing attempt")
+    print("ok fetch hardening: retry on network errors only (stubs), mirror and alias mapping, BST_PODMAN_ARGS")
+
+# the BuildStream source cache: restore and save in the build job only, SHA-pinned, never saved on a PR or on an exact hit, never touched by the other jobs
+_cj = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
+_cuses = {jn: [st.get("uses", "") for st in j.get("steps", []) if "actions/cache" in st.get("uses", "")] for jn, j in _cj.items()}
+if any(_cuses[jn] for jn in _cj if jn != "build"):
+    fail(f"bins.yml: only the build job may use actions/cache (the signing jobs never restore it), got {_cuses}")
+_cb = [st for st in _cj["build"]["steps"] if "actions/cache" in st.get("uses", "")]
+if [st["uses"].split("@")[0] for st in _cb] != ["actions/cache/restore", "actions/cache/save"] or not all(re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}( # v[0-9.]+)?", st["uses"]) or re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}", st["uses"]) for st in _cb):
+    fail(f"bins.yml: the build job needs actions/cache/restore then actions/cache/save, each pinned by a full commit SHA, got {[st.get('uses') for st in _cb]}")
+else:
+    _csave = _cb[1]
+    _cif = str(_csave.get("if", ""))
+    for _need in ("always()", "github.event_name != 'pull_request'", "cache-hit != 'true'", "save == 'true'"):
+        if _need not in _cif:
+            fail(f"bins.yml: the cache save step's `if` lacks {_need}")
+    if _cb[0]["with"]["path"] != _csave["with"]["path"] or "bins/bst/project.conf" not in _cb[0]["with"]["key"] or "bins/bst/elements/**" not in _cb[0]["with"]["key"] or "restore-keys" not in _cb[0]["with"]:
+        fail("bins.yml: the cache key must hash bins/bst/project.conf and bins/bst/elements/** and have a restore-keys prefix; restore and save must use the same path")
+    if "/tmp/bstwork/cache/sources" != _csave["with"]["path"] or "cache/cas" in str(_cb) or "cache/artifacts" in str(_cb):
+        fail("bins.yml: only BuildStream's sources directory is cached (the content store is about 9.5 GB, over what one cache entry should be)")
+    if "pull_request" in _triggers("bins.yml"):
+        fail("bins.yml: no pull_request trigger")
+print("ok bst source cache: restore/save in the build job only, SHA-pinned, no save on PRs or exact hits")
+
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
     try:
