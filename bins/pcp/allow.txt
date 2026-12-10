@@ -21,6 +21,8 @@ opt usr/lib/x86_64-linux-gnu/libpcp_archive.so.1
 opt usr/lib/x86_64-linux-gnu/libpcp_import.so.2
 opt usr/lib/x86_64-linux-gnu/libpcp_gui.so.2
 opt usr/lib/x86_64-linux-gnu/libpcp_trace.so.2
+# any other PCP library of the BuildStream build (soname files only; a shipped binary that needs one that is not shipped fails the ldd check in dakota:stable)
+opt usr/lib/x86_64-linux-gnu/libpcp*.so.*
 
 # command line tools
 req usr/bin/pminfo

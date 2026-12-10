@@ -209,9 +209,14 @@ if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha25
     fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
 _bcf = (root / "bins/Containerfile").read_text()
 _comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
+_bst_comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#") and l.split("\t")[1:2] == ["bst"]]
 if not _comps:
     fail("bins/components.tsv lists no component")
 for _c in _comps:
+    if _c in _bst_comps:
+        if not (root / "bins/bst/elements" / f"{_c}.bst").is_file() or not (root / "bins" / _c / "upstream.env").is_file() or re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M):
+            fail(f"bins: the BuildStream component {_c} needs bins/bst/elements/{_c}.bst and an upstream.env, and no Containerfile stage")
+        continue
     if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
         fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
 if "gamemode" not in _comps:
@@ -253,20 +258,52 @@ else:
     if re.search(r"--enable-util|--enable-example|chmod\s+[0-7]*[4-7][0-7]{3}|chmod\s+\S*u\+s", _fb):
         fail("bins/fuse2/build.sh must not build the helpers or set a setuid bit")
     print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
-# pcp: Performance Co-Pilot 7.2.3, C-only core, pinned by tag AND commit (the release has no source tarball), allow-list in allow.txt, nothing below /var shipped
-if "pcp" not in _comps:
-    fail("bins/components.tsv must list pcp")
+# pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
+# allow-list in allow.txt, nothing below /var shipped
+if "pcp" not in _comps or "pcp" not in _bst_comps:
+    fail("bins/components.tsv must list pcp with the builder column `bst`")
 else:
     _pe = dict(l.split("=", 1) for l in (root / "bins/pcp/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _pe.get("UPSTREAM_REPO") != "performancecopilot/pcp" or not re.fullmatch(r"7\.\d+\.\d+", _pe.get("UPSTREAM_TAG", "")) or not re.fullmatch(r"[0-9a-f]{40}", _pe.get("UPSTREAM_COMMIT", "")):
         fail(f"bins/pcp/upstream.env: expected performancecopilot/pcp, a 7.x.y tag and a 40-hex commit, got {_pe}")
-    if not re.search(r"^FROM toolchain AS pcp$", _bcf, re.M) or "fetch-source.sh /binaries/pcp/upstream.env" not in _bcf:
-        fail("bins/Containerfile: the pcp stage must be FROM toolchain and fetch the pinned commit")
-    _pb = (root / "bins/pcp/build.sh").read_text()
-    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no",
-                  "--with-systemd=yes", "--with-secure-sockets=no", "vendor/github.com/benhoyt/inih/LICENSE.txt:inih-LICENSE", "ac_cv_lib_inih_ini_parse=no ./configure", "MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/"):
-        if _need not in _pb:
-            fail(f"bins/pcp/build.sh lacks {_need}")
+    if (root / "bins/pcp/build.sh").exists() or re.search(r"AS pcp$", _bcf, re.M):
+        fail("bins/pcp: the Ubuntu recipe (build.sh, Containerfile stage) is replaced by BuildStream, not kept next to it")
+    _pj = (root / "bins/bst/project.conf").read_text()
+    _pjy = yaml.safe_load(_pj)
+    if {"origin": "pip", "package-name": "buildstream-plugins", "sources": ["git"]} not in _pjy.get("plugins", []):
+        fail("bins/bst/project.conf: the git source plugin must come from the pip package buildstream-plugins (a junction origin cannot load the source of the junction itself)")
+    for _need in ("min-version: 2.5", "github: https://github.com/", "https://gbm.gnome.org:11003", "https://cache.projectbluefin.io:11001"):
+        if _need not in _pj:
+            fail(f"bins/bst/project.conf lacks {_need}")
+    _dj = yaml.safe_load((root / "bins/bst/elements/dakota.bst").read_text())
+    _dsrc = _dj["sources"][0]
+    if _dj["kind"] != "junction" or _dsrc["kind"] != "git" or _dsrc["url"] != "github:projectbluefin/dakota.git" or not re.fullmatch(r"[0-9a-f]{40}", _dsrc["ref"]) \
+            or _dj["config"]["options"].get("x86_64_v3") is not True or _dj["config"]["options"].get("gaming") is not False:
+        fail(f"bins/bst/elements/dakota.bst: expected a junction to projectbluefin/dakota pinned by a 40-hex commit with x86_64_v3 true and gaming false, got {_dj}")
+    _pel = yaml.safe_load((root / "bins/bst/elements/pcp.bst").read_text())
+    if _pel["kind"] != "manual" or _pel["sources"][0].get("ref") != _pe.get("UPSTREAM_COMMIT") or _pel["sources"][0]["url"] != "github:performancecopilot/pcp.git":
+        fail("bins/bst/elements/pcp.bst: the source must be performancecopilot/pcp at the commit of bins/pcp/upstream.env")
+    _pcmd = "\n".join(str(x) for k in ("configure-commands", "build-commands", "install-commands") for x in _pel["config"][k])
+    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no", "--with-systemd=yes",
+                  "--with-secure-sockets=yes", "--libdir=/usr/lib/x86_64-linux-gnu", "SYSTEMD_SYSTEMUNITDIR=", "usr/share/dakota-bins/pcp-record", "-e '/^SUBDIRS += qa$/d'", "make -j"):
+        if _need not in _pcmd:
+            fail(f"bins/bst/elements/pcp.bst lacks {_need}")
+    if "SUBDIRS=" in _pcmd or "ac_cv_lib_inih" in _pcmd:
+        fail("bins/bst/elements/pcp.bst: SUBDIRS must not go on the make command line, and the system inih is used (no ac_cv_lib_inih override)")
+    for _dep in ("components/openssl.bst", "components/cyrus-sasl.bst", "components/inih.bst", "components/systemd-libs.bst"):
+        if f"dakota.bst:freedesktop-sdk.bst:{_dep}" not in _pel["depends"]:
+            fail(f"bins/bst/elements/pcp.bst must depend on {_dep} of Dakota's freedesktop-sdk")
+    _pp = (root / "bins/pcp/postprocess.sh").read_text()
+    for _need in ("MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/", "pcp-record", "strip --strip-unneeded",
+                  "pcp-COPYING", "pcp-copyright"):
+        if _need not in _pp:
+            fail(f"bins/pcp/postprocess.sh lacks {_need}")
+    if "inih-LICENSE" in _pp or "./configure" in _pp:
+        fail("bins/pcp/postprocess.sh: no configure here (BuildStream builds), and no inih license (the system inih is linked, not vendored)")
+    _lb = (root / "bins/bst/local-build.sh").read_text()
+    for _need in ("--privileged --device /dev/fuse", "bst --no-interactive build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
+        if _need not in _lb:
+            fail(f"bins/bst/local-build.sh lacks {_need}")
     _kinds = []
     for _l in (root / "bins/pcp/allow.txt").read_text().splitlines():
         _l = _l.split("#", 1)[0].strip()
@@ -286,12 +323,19 @@ else:
     _bw = (root / ".github/workflows/bins.yml").read_text()
     if "check-conf-progs.sh" not in _bw or "LD_LIBRARY_PATH" not in _bw or "/t/pcp/root" not in _bw:
         fail("bins.yml: the assemble job must ldd the pcp files, check the pcp.conf programs and run pminfo in dakota:stable")
+    _ldd_loops = re.findall(r"for f in [^;]*; do (.*?); done\"\)", _bw)
+    if len(_ldd_loops) < 2 or any("ldd" in _lp and "|| true" not in _lp for _lp in _ldd_loops):
+        fail("bins.yml: every ldd loop must end ldd with `|| true` (ldd exits 1 on a non-ELF file and set -e would abort the step before the `not found` grep)")
+    if not any("head -c4" in _lp and "grep -q ELF" in _lp for _lp in _ldd_loops if "pmdas" not in _lp) and not any("grep -q ELF" in _lp for _lp in _ldd_loops):
+        fail("bins.yml: the pcp ldd loop must skip non-ELF files (the pmdas directories hold data files)")
+    if "bins/bst/local-build.sh" not in _bw or "matrix.kind == 'bst'" not in _bw or "matrix.kind != 'bst'" not in _bw:
+        fail("bins.yml: the build job must run bins/bst/local-build.sh for the bst component and podman build for the others")
     _cp = root / "bins/pcp/check-conf-progs.sh"
     _good = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-ok.conf")], capture_output=True, text=True)
     _bad = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-bad.conf")], capture_output=True, text=True)
     if _good.returncode != 0 or _bad.returncode == 0 or "PCP_WHICH_PROG" not in _bad.stdout:
         fail(f"bins/pcp/check-conf-progs.sh: expected pass on pcp-conf-ok.conf and a PCP_WHICH_PROG failure on pcp-conf-bad.conf, got {_good.returncode}/{_bad.returncode} {_bad.stdout!r}")
-    print("ok pcp component:", _pe.get("UPSTREAM_TAG"), _pe.get("UPSTREAM_COMMIT", "")[:12], f"{len(_kinds)} allow-list lines")
+    print("ok pcp component (BuildStream):", _pe.get("UPSTREAM_TAG"), _pe.get("UPSTREAM_COMMIT", "")[:12], _dsrc["ref"][:8], f"{len(_kinds)} allow-list lines")
 for _f in sorted((root / "bins").rglob("*.sh")):
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
