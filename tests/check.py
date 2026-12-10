@@ -1,5 +1,6 @@
 """Fast checks for the pull request lane (no image build): run as `python3 -I tests/check.py` from the repo root."""
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -143,6 +144,60 @@ with tempfile.TemporaryDirectory() as _td:
             fail(f"build.yml range step: {_case} must build")
     print("ok range step on a scratch repository: skip and build cases")
 print("ok bins-only skip: push trigger unfiltered, job-level if, check names unchanged")
+
+# the pinned dakota-bins is checked against the base of every image build, and the Dakota commit pin is compared with :stable on the schedule
+_cs = root / "scripts/check-bins-on-base.sh"
+if not _cs.is_file() or not os.access(_cs, os.X_OK):
+    fail("scripts/check-bins-on-base.sh must exist and be executable")
+else:
+    _r = subprocess.run(["bash", "-n", str(_cs)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n scripts/check-bins-on-base.sh: {_r.stderr.strip()}")
+    _bsteps = [st.get("name", "") for st in _jobs["build"]["steps"]]
+    _ci = [i for i, n in enumerate(_bsteps) if n.startswith("Check the pinned dakota-bins against the base")]
+    _bi = _bsteps.index("Build")
+    _pi = _bsteps.index("Push") if "Push" in _bsteps else len(_bsteps)
+    if len(_ci) != 1 or not _ci[0] < _bi < _pi:
+        fail("build.yml: the build job needs one step `Check the pinned dakota-bins against the base ...` before `Build` and the push")
+    else:
+        _crun = _jobs["build"]["steps"][_ci[0]]["run"]
+        if "scripts/check-bins-on-base.sh" not in _crun or "BASE_DIGEST" not in _crun or "BINS_DIGEST" not in _crun or "dakota-bins@" not in _crun:
+            fail("build.yml: the compat step must run scripts/check-bins-on-base.sh on BASE_IMAGE@BASE_DIGEST and the pinned BINS_DIGEST")
+    _sh = _cs.read_text()
+    for _need in ("type=image,source=", "rw=false", "grep -q ELF", "|| true", "not found", "pminfo", "PCP_CONF", "--version", "gamemoded", "bins/bst/elements/dakota.bst", "rebuild the bins"):
+        if _need not in _sh:
+            fail(f"scripts/check-bins-on-base.sh lacks {_need}")
+    _dr = _jobs.get("drift", {})
+    if str(_dr.get("if", "")).strip() != "github.event_name == 'schedule'" or "needs" in _dr:
+        fail("build.yml: the drift job must run on the schedule only and have no `needs`")
+    for _j in ("check", "promote", "build", "sign"):
+        if "drift" in str(_jobs[_j].get("needs", "")):
+            fail(f"build.yml: job {_j} must not need the drift job (a drift must not block the build)")
+    _dsr = "\n".join(str(st.get("run", "")) for st in _dr.get("steps", []))
+    if "org.opencontainers.image.revision" not in _dsr or "bins/bst/elements/dakota.bst" not in _dsr or "exit 1" not in _dsr:
+        fail("build.yml: the drift job must compare the dakota.bst ref with the :stable revision label and fail on a difference")
+    # the worker on a scratch tree: ELF files and data files, a pass and a `not found`
+    with tempfile.TemporaryDirectory() as _td:
+        _t = pathlib.Path(_td)
+        (_t / "x/root/bin").mkdir(parents=True)
+        (_t / "x/LICENSES").mkdir()
+        (_t / "x/root/data").mkdir()
+        (_t / "x/root/data/help.dir").write_text("not an ELF file\n")
+        (_t / "x/LICENSES/lic").write_text("lic\n")
+        subprocess.run(["cp", "/bin/true", str(_t / "x/root/bin/ok")], check=True)
+        _ok = subprocess.run(["bash", str(_cs), "--inside", str(_t)], capture_output=True, text=True)
+        if _ok.returncode != 0 or "no 'not found'" not in _ok.stdout:
+            fail(f"scripts/check-bins-on-base.sh --inside on a good scratch tree must pass, got {_ok.returncode}: {_ok.stdout} {_ok.stderr}")
+        if subprocess.run(["which", "gcc"], capture_output=True).returncode == 0:
+            (_t / "dep.c").write_text("int dep(void){return 1;}\n")
+            (_t / "use.c").write_text("int dep(void);\nint use(void){return dep();}\n")
+            subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(_t / "libdepx.so.1"), "-Wl,-soname,libdepx.so.1", str(_t / "dep.c")], check=True)
+            subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(_t / "x/root/bin/libuse.so"), str(_t / "use.c"), str(_t / "libdepx.so.1")], check=True)
+            (_t / "libdepx.so.1").unlink()
+            _bad = subprocess.run(["bash", str(_cs), "--inside", str(_t)], capture_output=True, text=True)
+            if _bad.returncode == 0 or "not found" not in _bad.stdout + _bad.stderr:
+                fail(f"scripts/check-bins-on-base.sh --inside must fail on a file with a missing library, got {_bad.returncode}: {_bad.stdout}")
+    print("ok base compat: script, step order, drift job independent and schedule-only, scratch ELF tree")
 
 # bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
 _bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
