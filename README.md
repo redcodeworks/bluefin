@@ -26,6 +26,7 @@ What you get on top of Dakota:
 - My own system hardening (firewall zone, SSH settings) and, in later releases, my `ujust` recipes and YubiKey prompts for sudo.
 - The gamemode daemon (`gamemoded`, set to switch the power profile to performance while a game runs). Run `ujust gamemode-setup` once to let your user use it.
 - A "SteamOS" entry in the GDM session menu (Steam Big Picture with gamescope, run from a `steambox` distrobox you set up yourself); `ujust steamos-session` writes your display settings.
+- An optional Cockpit web console (a container, off by default): `ujust cockpit enable` starts it at `https://localhost:9090`. Careful: a Cockpit login is a root-equivalent console on your machine.
 - A larger locked-memory limit for members of the `wheel` group (games and emulators).
 - The sched_ext CPU schedulers (`scx_*`) and the extest library (`libextest.so`, for Steam Input on Wayland, only when you point `LD_PRELOAD` at it), installed but off. Pick one with `ujust scheduler` (at boot, and optionally only while a game runs through gamemode), or try one with `sudo systemctl start scx@rusty.service` (any name in
   `/usr/share/dakota-layers/schedulers.tsv`, without the `scx_` prefix), look at `cat /sys/kernel/sched_ext/root/ops`, and go back
@@ -48,7 +49,7 @@ Dakota's system files are read-only and it has no package manager, so programs c
    Steam and friends live in a box (mine is called `steambox`).
 2. **Homebrew** for command-line tools.
 3. **Flatpak** for graphical apps.
-4. **Quadlets** (rootless containers managed by systemd) for servers and services. They are kept out of this image on purpose.
+4. **Quadlets** (rootless containers managed by systemd) for servers and services. They are kept out of this image on purpose, except for the optional Cockpit web console (see "What you get" above).
 5. **systemd-sysext** is not used here; it is an optional, advanced route that I have not tried on Dakota.
 6. **This image's Containerfile** only for system-level changes, which should be rare. It adds files, not packages. Pull requests that change
    it follow the one-area-per-PR rule in the project notes.

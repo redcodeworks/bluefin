@@ -363,9 +363,9 @@ if not (root / "system_files/usr/lib/firewalld/zones/lax.xml").is_file() or not 
 import xml.dom.minidom
 xml.dom.minidom.parse(str(root / "system_files/usr/lib/firewalld/zones/lax.xml"))
 
-# ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our five recipes, none colliding with Dakota's, scripts parse, no /home paths
+# ujust recipes (system_files/usr/share/ublue-os/just/60-custom.just): exactly our recipes, none colliding with Dakota's, scripts parse, no /home paths
 _just = root / "system_files/usr/share/ublue-os/just/60-custom.just"
-_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup", "scheduler", "steamos-session"}
+_ours = {"windows-boot-sync", "device-access", "wake-on-lan", "sensors-setup", "gnome-candy", "gamemode-setup", "scheduler", "steamos-session", "cockpit"}
 _dakota = {"benchmark", "bios", "bios-info", "bluefin-apps", "bluefin-cli", "changelogs", "check-anticheat", "clean-system", "confirm", "device-info", "devmode", "dx-group",
            "enroll-secure-boot-key", "file-issue", "flutter", "kargs", "manage-virtualization", "mount-drive", "rebase-helper", "report", "reseal-tpm-unlock",
            "secure-boot-status", "setup-virtualization", "update", "verify"}
@@ -381,8 +381,8 @@ elif set(_rj.stdout.split()) != _ours or len(_rj.stdout.split()) != len(_ours):
 else:
     print("ok just --summary:", _rj.stdout.strip())
 _sh = sorted((root / "system_files/usr/share/dakota-layers/lib").glob("*.sh"))
-if len(_sh) != 8:
-    fail(f"expected 8 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
+if len(_sh) != 9:
+    fail(f"expected 9 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
 for _f in _sh:
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
@@ -499,11 +499,73 @@ for _wf in ("bins.yml", "build.yml"):
         else:
             print("ok conditional cleanup:", _wf, _jn)
 
-# no Quadlets in this repo: they live in the oss-lakehouse repo (Kevin, 2026-12-09)
+# no Quadlets in this repo (Kevin, 2026-12-09: the data stack lives in the oss-lakehouse repo), with ONE exception (Kevin, 2026-12-10): the Cockpit web service,
+# system_files/usr/share/containers/systemd/cockpit-ws.container (host administration). Any other .container, .pod, .kube, .volume or .network file fails.
+_cockpit_q = "system_files/usr/share/containers/systemd/cockpit-ws.container"
 _qx = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and p.suffix in (".container", ".pod", ".volume", ".network", ".kube")]
-_qx += [str(p.relative_to(root)) for p in (root / "system_files").rglob("*") if "containers/systemd" in p.as_posix()]
+_qx += [str(p.relative_to(root)) for p in (root / "system_files").rglob("*") if p.is_file() and "containers/systemd" in p.as_posix()]
+_qx = sorted(set(_qx) - {_cockpit_q})
 if _qx:
-    fail(f"Quadlets live in the oss-lakehouse repo, not here; Kevin 2026-12-09: {_qx}")
+    fail(f"Quadlets live in the oss-lakehouse repo, not here (the only exception is cockpit-ws.container; Kevin 2026-12-10): {_qx}")
+else:
+    print("ok quadlet guard: only cockpit-ws.container")
+if (root / "system_files/usr/share/containers/systemd").is_dir() and sorted(p.name for p in (root / "system_files/usr/share/containers/systemd").iterdir()) != ["cockpit-ws.container"]:
+    fail("system_files/usr/share/containers/systemd must hold exactly cockpit-ws.container")
+
+# Cockpit web service (Kevin, 2026-12-10): digest-pinned image, no AutoUpdate (it cannot move a digest pin), the same keys as uCore's, off by default, localhost-only SSH password drop-in
+_cq = root / _cockpit_q
+if not _cq.is_file():
+    fail(f"missing {_cockpit_q}")
+else:
+    import configparser
+    _cp = configparser.ConfigParser(strict=False, interpolation=None, delimiters=("=",))
+    _cp.optionxform = str
+    _cp.read_string(_cq.read_text())
+    _c = _cp["Container"] if _cp.has_section("Container") else {}
+    if not re.fullmatch(r"quay\.io/cockpit/ws:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _c.get("Image", "")):
+        fail("cockpit-ws.container: Image must be quay.io/cockpit/ws:<tag>@sha256:<64 hex>")
+    for _k, _v in (("ContainerName", "ws"), ("Environment", "NAME=ws"), ("Volume", "/:/host"), ("PodmanArgs", "--pid host --privileged"), ("Exec", "/container/label-run")):
+        if _c.get(_k) != _v:
+            fail(f"cockpit-ws.container: [Container] {_k} must be {_v!r}, got {_c.get(_k)!r}")
+    if "AutoUpdate" in _c:
+        fail("cockpit-ws.container: no AutoUpdate (podman auto-update cannot move a digest pin; bump the digest by pull request)")
+    if _cp.get("Unit", "PartOf", fallback="") != "cockpit.service" or _cp.get("Service", "Restart", fallback="") != "always" or _cp.get("Service", "SuccessExitStatus", fallback="") != "143":
+        fail("cockpit-ws.container: [Unit] PartOf=cockpit.service, [Service] Restart=always and SuccessExitStatus=143 are required")
+    if _cp.has_section("Install"):
+        fail("cockpit-ws.container: no [Install] section: the unit is switched by cockpit.service, which is opt-in")
+    _cs = root / "system_files/usr/lib/systemd/system/cockpit.service"
+    _csp = configparser.ConfigParser(strict=False, interpolation=None, delimiters=("=",))
+    _csp.optionxform = str
+    _csp.read_string(_cs.read_text())
+    if _csp.get("Unit", "Wants", fallback="") != "cockpit-ws.service" or _csp.get("Service", "Type", fallback="") != "oneshot" or _csp.get("Service", "RemainAfterExit", fallback="") != "yes" or _csp.get("Install", "WantedBy", fallback="") != "multi-user.target":
+        fail("cockpit.service: Wants=cockpit-ws.service, oneshot, RemainAfterExit=yes, WantedBy=multi-user.target")
+    if any("cockpit" in _f.read_text() for _f in (root / "system_files").rglob("*.preset")) or list((root / "system_files").rglob("*cockpit*.preset")):
+        fail("Cockpit must not be enabled by a preset: it is opt-in (ujust cockpit enable)")
+    _ssh = (root / "system_files/etc/ssh/sshd_config.d/45-cockpit-localhost.conf").read_text()
+    _sl = [l.strip() for l in _ssh.splitlines() if l.strip() and not l.strip().startswith("#")]
+    if _sl != ["Match Address 127.0.0.1,::1", "PasswordAuthentication yes"]:
+        fail(f"45-cockpit-localhost.conf must hold exactly 'Match Address 127.0.0.1,::1' and 'PasswordAuthentication yes', got {_sl}")
+    _zone = (root / "system_files/usr/lib/firewalld/zones/lax.xml").read_text()
+    if "cockpit" in _zone or "9090" in _zone:
+        fail("the lax zone must not open Cockpit (9090) by default")
+    print("ok cockpit: digest pin, keys, no AutoUpdate, off by default, localhost-only SSH password drop-in, port closed")
+    # the Quadlet generator turns the file into a service (only where a quadlet binary exists; a CI runner without podman skips this)
+    _qb = next((c for c in ("/usr/libexec/podman/quadlet", "/usr/lib/podman/quadlet") if pathlib.Path(c).exists()), None)
+    if _qb:
+        with tempfile.TemporaryDirectory() as _qd:
+            (pathlib.Path(_qd) / "cockpit-ws.container").write_text(_cq.read_text())
+            _rq = subprocess.run([_qb, "-dryrun"], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", "QUADLET_UNIT_DIRS": _qd})
+        if _rq.returncode or "---cockpit-ws.service---" not in _rq.stdout or "ExecStart=/usr/bin/podman run" not in _rq.stdout or "--privileged" not in _rq.stdout:
+            fail(f"quadlet -dryrun of cockpit-ws.container failed (rc {_rq.returncode}): {_rq.stdout[-400:]}{_rq.stderr[-400:]}")
+        else:
+            print("ok quadlet -dryrun: cockpit-ws.container generates cockpit-ws.service")
+    else:
+        print("skip quadlet -dryrun: no quadlet binary on this machine")
+_r = subprocess.run(["bash", str(root / "tests/cockpit.sh")], capture_output=True, text=True)
+if _r.returncode:
+    fail(f"tests/cockpit.sh failed:\n{_r.stdout}{_r.stderr}")
+else:
+    print("ok cockpit recipe:", len([l for l in _r.stdout.splitlines() if l.startswith("ok ")]), "scenario groups")
 
 # the SteamOS session: the two .desktop files, the executable scripts, and the behavior tests (scrubbed env, stubs, no forbidden tool)
 def _desktop(path):
