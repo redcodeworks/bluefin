@@ -448,7 +448,7 @@ else:
     if "inih-LICENSE" in _pp or "./configure" in _pp:
         fail("bins/pcp/postprocess.sh: no configure here (BuildStream builds), and no inih license (the system inih is linked, not vendored)")
     _lb = (root / "bins/bst/local-build.sh").read_text()
-    for _need in ("--privileged --device /dev/fuse", "bst --no-interactive --on-error continue build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
+    for _need in ("--privileged --device /dev/fuse", "--on-error continue build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
         if _need not in _lb:
             fail(f"bins/bst/local-build.sh lacks {_need}")
     _kinds = []
@@ -541,27 +541,51 @@ else:
                 fail("bins/bst/retry.sh must print the host of the failing attempt")
     print("ok fetch hardening: retry on network errors only (stubs), mirror and alias mapping, BST_PODMAN_ARGS")
 
-# the BuildStream source cache: restore and save in the build job only, SHA-pinned, never saved on a PR or on an exact hit, never touched by the other jobs
-_cj = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
+# the BuildStream caches: the sources directory and the artifacts of OUR elements, each with its own restore and save, in the build job only, SHA-pinned, never saved on a PR, never touched by the signing jobs
+_bwtext = (root / ".github/workflows/bins.yml").read_text()
+_cj = yaml.safe_load(_bwtext)["jobs"]
 _cuses = {jn: [st.get("uses", "") for st in j.get("steps", []) if "actions/cache" in st.get("uses", "")] for jn, j in _cj.items()}
 if any(_cuses[jn] for jn in _cj if jn != "build"):
     fail(f"bins.yml: only the build job may use actions/cache (the signing jobs never restore it), got {_cuses}")
 _cb = [st for st in _cj["build"]["steps"] if "actions/cache" in st.get("uses", "")]
-if [st["uses"].split("@")[0] for st in _cb] != ["actions/cache/restore", "actions/cache/save"] or not all(re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}( # v[0-9.]+)?", st["uses"]) or re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}", st["uses"]) for st in _cb):
-    fail(f"bins.yml: the build job needs actions/cache/restore then actions/cache/save, each pinned by a full commit SHA, got {[st.get('uses') for st in _cb]}")
+if [st["uses"].split("@")[0] for st in _cb] != ["actions/cache/restore", "actions/cache/restore", "actions/cache/save", "actions/cache/save"] \
+        or not all(re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}( # v[0-9.]+)?", st["uses"]) for st in _cb):
+    fail(f"bins.yml: the build job needs restore (sources), restore (artifacts), save (sources), save (artifacts) of actions/cache, each pinned by a full commit SHA, got {[st.get('uses') for st in _cb]}")
 else:
-    _csave = _cb[1]
-    _cif = str(_csave.get("if", ""))
-    for _need in ("always()", "github.event_name != 'pull_request'", "cache-hit != 'true'", "save == 'true'"):
-        if _need not in _cif:
-            fail(f"bins.yml: the cache save step's `if` lacks {_need}")
-    if _cb[0]["with"]["path"] != _csave["with"]["path"] or "bins/bst/project.conf" not in _cb[0]["with"]["key"] or "bins/bst/elements/**" not in _cb[0]["with"]["key"] or "restore-keys" not in _cb[0]["with"]:
-        fail("bins.yml: the cache key must hash bins/bst/project.conf and bins/bst/elements/** and have a restore-keys prefix; restore and save must use the same path")
-    if "/tmp/bstwork/cache/sources" != _csave["with"]["path"] or "cache/cas" in str(_cb) or "cache/artifacts" in str(_cb):
-        fail("bins.yml: only BuildStream's sources directory is cached (the content store is about 9.5 GB, over what one cache entry should be)")
+    _by_path = {}
+    for st in _cb:
+        _by_path.setdefault(st["with"]["path"], {})[st["uses"].split("@")[0].split("/")[-1]] = st
+    if set(_by_path) != {"/tmp/bstwork/cache/sources", "/tmp/bstartifacts"} or any(set(v) != {"restore", "save"} for v in _by_path.values()):
+        fail("bins.yml: the caches are /tmp/bstwork/cache/sources and /tmp/bstartifacts (our artifact store), each with a restore and a save step; the content store of the toolchain is never cached")
+    for _path, _pair in _by_path.items():
+        _save, _rest = _pair["save"], _pair["restore"]
+        _cif = str(_save.get("if", ""))
+        for _need in ("always()", "github.event_name != 'pull_request'", "save == 'true'"):
+            if _need not in _cif:
+                fail(f"bins.yml: the save step for {_path} lacks {_need} in its `if`")
+        if "restore-keys" not in _rest["with"]:
+            fail(f"bins.yml: the restore of {_path} needs a restore-keys prefix")
+    _srcs, _arts = _by_path["/tmp/bstwork/cache/sources"], _by_path["/tmp/bstartifacts"]
+    if "cache-hit != 'true'" not in str(_srcs["save"].get("if", "")) or "bins/bst/project.conf" not in _srcs["restore"]["with"]["key"] or "bins/bst/elements/**" not in _srcs["restore"]["with"]["key"]:
+        fail("bins.yml: the sources cache is saved only without an exact hit, and keyed by the hash of bins/bst/project.conf and bins/bst/elements/**")
+    # the artifacts are a TRUST decision (a restored artifact is not checked against a pin, and the output is signed): saved only by a run on testing, only when something new was built, under 1.5 GiB
+    if "github.ref == 'refs/heads/testing'" not in str(_arts["save"].get("if", "")):
+        fail("bins.yml: the artifact store is saved only by a run on the testing branch (never a PR, never a feature branch)")
+    if "run_id" not in _arts["save"]["with"]["key"] or "run_id" not in _arts["restore"]["with"]["key"] or "fresh_build" not in str(_arts["restore"].get("if", "")):
+        fail("bins.yml: the artifact keys must be per run (restore-keys picks the newest) and the restore must honour the fresh_build input")
+    _sz = "\n".join(str(st.get("run", "")) for st in _cj["build"]["steps"] if st.get("id") == "bstartsize")
+    if "1536" not in _sz or "nothing new was built" not in _sz or "gh cache delete" not in _sz:
+        fail("bins.yml: the artifact store size cap (1.5 GiB), the nothing-new skip and the reset hint belong in the `Prepare the artifact store for saving` step")
+    if "fresh_build" not in str(_triggers("bins.yml")["workflow_dispatch"]):
+        fail("bins.yml: workflow_dispatch needs the fresh_build input (a from-scratch build)")
+    if "BST_ARTIFACT_STORE: /tmp/bstartifacts" not in _bwtext:
+        fail("bins.yml: the build step must pass BST_ARTIFACT_STORE to local-build.sh")
     if "pull_request" in _triggers("bins.yml"):
         fail("bins.yml: no pull_request trigger")
-print("ok bst source cache: restore/save in the build job only, SHA-pinned, no save on PRs or exact hits")
+_lb2 = (root / "bins/bst/local-build.sh").read_text()
+if "BST_ARTIFACT_STORE" not in _lb2 or "artifact-server.py" not in _lb2 or "artifact push --deps none --artifact-remote" not in _lb2 or not os.access(root / "bins/bst/artifact-server.py", os.X_OK):
+    fail("bins/bst/local-build.sh must start bins/bst/artifact-server.py as a push remote when BST_ARTIFACT_STORE is set")
+print("ok bst caches: sources and our artifacts, build job only, SHA-pinned, no save on PRs, artifacts only from testing, size cap, fresh_build input")
 
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
@@ -902,7 +926,7 @@ for _wf in ("bins.yml", "build.yml"):
 # no Quadlets in this repo (Kevin, 2026-12-09: the data stack lives in the oss-lakehouse repo), with ONE exception (Kevin, 2026-12-10): the Cockpit web service,
 # system_files/usr/share/containers/systemd/cockpit-ws.container (host administration). Any other .container, .pod, .kube, .volume or .network file fails.
 _cockpit_q = "system_files/usr/share/containers/systemd/cockpit-ws.container"
-_qx = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and p.suffix in (".container", ".pod", ".volume", ".network", ".kube")]
+_qx = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and ".bst" not in p.parts and p.suffix in (".container", ".pod", ".volume", ".network", ".kube")]
 _qx += [str(p.relative_to(root)) for p in (root / "system_files").rglob("*") if p.is_file() and "containers/systemd" in p.as_posix()]
 _qx = sorted(set(_qx) - {_cockpit_q})
 if _qx:

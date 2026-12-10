@@ -7,7 +7,7 @@
 # <component>  one name of bins/components.tsv: bins/bst/elements/<component>.bst is built, bins/<component>/postprocess.sh turns it into <out dir> (root/, LICENSES, SOURCE, ...)
 # all          every component of bins/components.tsv in ONE bst session (the stack element all.bst); the outputs go to <out dir>/<component>/ (what bins.yml tars and assemble.sh reads)
 # <work dir>   scratch: `cache/` is BuildStream's cache (a few GB; reuse it to skip the pulls), `checkout/<component>/` gets the artifact trees
-# Environment: PODMAN (default `podman`; CI uses `sudo podman`), BST_PODMAN_ARGS (extra `podman run` arguments), RETRY_ATTEMPTS and RETRY_BASE_SLEEP (see retry.sh), BST2_IMAGE (default the freedesktop-sdk bst2 image, 1.88 GB), STAGE_SH, MAX_GLIBC (passed to the postprocess scripts).
+# Environment: PODMAN (default `podman`; CI uses `sudo podman`), BST_ARTIFACT_STORE (host directory of a local artifact server, see below), BST_PODMAN_ARGS (extra `podman run` arguments), RETRY_ATTEMPTS and RETRY_BASE_SLEEP (see retry.sh), BST2_IMAGE (default the freedesktop-sdk bst2 image, 1.88 GB), STAGE_SH, MAX_GLIBC (passed to the postprocess scripts).
 # What it does: podman run --privileged --device /dev/fuse --network=host (the way Dakota's own Justfile runs bst) with bins/bst as the project: `bst --on-error continue build`
 # (builds everything it can and names EVERY failed element; pulls the prebuilt artifacts of Dakota's freedesktop-sdk from the public caches and compiles only our components), then
 # `bst artifact checkout --deps none` per component, then bins/<component>/postprocess.sh on the host (needs readelf, objdump, strip, find, realpath). Needs network.
@@ -33,12 +33,33 @@ rm -rf "${work}/checkout" "${out}"
 mkdir -p "${work}/checkout"
 # retry.sh re-runs the whole container run when the fetch hit a network or HTTP error (cold runners have no git cache and gitlab.gnome.org answered 503); the cache dir keeps what was done.
 # BST_PODMAN_ARGS (optional, word-split) adds arguments to `podman run`, e.g. BST_PODMAN_ARGS="--add-host gitlab.gnome.org:127.0.0.1" to simulate an outage of that host.
+# BST_ARTIFACT_STORE (optional, a host directory): a local artifact server (bins/bst/artifact-server.py, push enabled) runs inside the container with that directory as storage. It is given to bst as
+# a PULL-ONLY remote (push: false) next to Dakota's two read-only caches, and after the build only the artifacts of OUR components are pushed to it with `bst artifact push --deps none`, so an
+# unchanged element is pulled from it instead of compiled in a later run (CI restores and saves the directory with actions/cache). Why not let `bst build` push: it pushes every artifact it
+# PULLED as well (measured 2026-12-10: 115 toolchain artifacts, 8 GB, in the first try), and the store must hold our five elements only (tens of MB).
+store_args=()
+if [[ -n "${BST_ARTIFACT_STORE:-}" ]]; then
+    mkdir -p "${BST_ARTIFACT_STORE}"
+    store_args=(-v "$(cd "${BST_ARTIFACT_STORE}" && pwd):/store:rw" -e BST_STORE=/store)
+fi
 # shellcheck disable=SC2086  # BST_PODMAN_ARGS is meant to be word-split
-"${here}/retry.sh" ${podman_cmd} run --rm --privileged --device /dev/fuse --network=host ${BST_PODMAN_ARGS:-} \
+"${here}/retry.sh" ${podman_cmd} run --rm --privileged --device /dev/fuse --network=host ${BST_PODMAN_ARGS:-} "${store_args[@]}" \
     -v "${here}:/src:rw" -v "${work}/cache:/root/.cache/buildstream:rw" -v "${work}/checkout:/ckout:rw" -w /src \
     "${image}" bash -c 'set -euo pipefail; t="$1"; shift
-        bst --no-interactive --on-error continue build "${t}.bst"
-        for c in "$@"; do bst --no-interactive artifact checkout --deps none --directory "/ckout/${c}" "${c}.bst"; done' -- "${target}" "${comps[@]}"
+        conf=()
+        if [ -n "${BST_STORE:-}" ]; then
+            python3 /src/artifact-server.py /store 127.0.0.1:11002 > /tmp/artifact-server.log 2>&1 &
+            for i in $(seq 1 60); do (echo > /dev/tcp/127.0.0.1/11002) 2> /dev/null && break; sleep 1; done
+            printf "artifacts:\n  servers:\n  - url: http://127.0.0.1:11002\n    type: all\n" > /tmp/bst-user.conf
+            conf=(--config /tmp/bst-user.conf)
+        fi
+        bst --no-interactive "${conf[@]}" --on-error continue build "${t}.bst"
+        if [ -n "${BST_STORE:-}" ]; then
+            # push only our own elements (see above); the artifact server is the only push target
+            els=(); for c in "$@"; do els+=("${c}.bst"); done
+            bst --no-interactive "${conf[@]}" artifact push --deps none --artifact-remote http://127.0.0.1:11002 "${els[@]}"
+        fi
+        for c in "$@"; do bst --no-interactive "${conf[@]}" artifact checkout --deps none --directory "/ckout/${c}" "${c}.bst"; done' -- "${target}" "${comps[@]}"
 if [[ "${podman_cmd}" == sudo* ]]; then sudo chown -R "$(id -u):$(id -g)" "${work}/checkout"; fi
 
 dakota_ref=$(sed -n 's/^  ref: //p' "${here}/elements/dakota.bst")
