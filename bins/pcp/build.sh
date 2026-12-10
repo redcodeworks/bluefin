@@ -8,7 +8,7 @@
 # symlinks, which install-sh also records as tmpfiles.d `L+` lines. A bootc image does not apply /var from the image to an existing system, so NOTHING below var/ is shipped:
 # usr/lib/tmpfiles.d/pcp.conf is generated here (the L+ links whose target is shipped, plus the /var directories with the owner and mode from the install manifest), and
 # usr/lib/sysusers.d/pcp.conf is upstream's debian/pcp.sysusers.in. Everything shipped is chosen by allow.txt (req/opt/no globs).
-# Not built: Python, Perl, Qt, SELinux policy, bpf, perfevent, infiniband, the optional PMDAs, libpcp_web and pmproxy (no libuv in the builder), pmie.
+# Not built: Python, Perl, Qt, SELinux policy, bpf, perfevent, infiniband, the optional PMDAs, pmproxy (no libuv in the builder), pmie. libpcp_web IS built (libpcp, pmlogger and others need it) with the vendored inih.
 # The build checks: every shipped ELF file has no RPATH/RUNPATH, no setuid/setgid file, GLIBC_ symbols at most MAX_GLIBC (Dakota 20261207 has 2.44), shipped symlinks resolve inside the tree.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -29,9 +29,11 @@ tag=$(sed -n 's/^UPSTREAM_TAG=//p' "${envfile}")
 
 # the systemd directories are given explicitly (the builder's pkg-config would answer the same); every switch that is off here needs a library or tool the builder does not have
 export SYSTEMD_SYSTEMUNITDIR=/usr/lib/systemd/system SYSTEMD_TMPFILESDIR=/usr/lib/tmpfiles.d SYSTEMD_SYSUSERSDIR=/usr/lib/sysusers.d
-./configure --prefix=/usr --libexecdir=/usr/libexec --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib/x86_64-linux-gnu --with-sysconfigdir=/etc/default \
+# ac_cv_lib_inih_ini_parse=no: the builder's libinih.so.1 (inih r61) does not exist on Dakota (libinih.so.0); libpcp_web then compiles upstream's vendored inih statically (same parser, no feature lost).
+# --with-secure-sockets=no: it needs SASL and OpenSSL together, and the builder's libsasl2.so.2 is not Dakota's libsasl2.so.3 (so no TLS/SASL for REMOTE pmcd connections; a local collector needs none).
+ac_cv_lib_inih_ini_parse=no ./configure --prefix=/usr --libexecdir=/usr/libexec --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib/x86_64-linux-gnu --with-sysconfigdir=/etc/default \
     SED=/usr/bin/sed ECHO=/usr/bin/echo \
-    --with-systemd=yes --with-secure-sockets=yes --with-transparent-decompression=yes \
+    --with-systemd=yes --with-secure-sockets=no --with-transparent-decompression=yes \
     --with-python3=no --with-perl=no --with-qt=no --with-qt3d=no --with-selinux=no --with-dstat-symlink=no --with-static-probes=no \
     --with-infiniband=no --with-perfevent=no --with-pmdagfs2=no --with-pmdastatsd=no --with-pmdabpf=no --with-pmdabpftrace=no \
     --with-pmdamongodb=no --with-pmdamysql=no --with-pmdanutcracker=no --with-pmdasnmp=no
@@ -167,7 +169,7 @@ grep -q '^Type=exec' "${out}/root/usr/lib/systemd/system/pmlogger_check.service"
     --bin "_dest/usr/libexec/pcp/bin/pmlogger:root/usr/libexec/pcp/bin/pmlogger" \
     --license COPYING:pcp-COPYING \
     --license debian/copyright:pcp-copyright \
-    --info "built: PCP ${version}, C-only core (configure --with-systemd=yes --with-secure-sockets=yes, Python, Perl, Qt, SELinux, bpf and the optional PMDAs off); real files below /usr and /etc, /var recreated by tmpfiles.d"
+    --info "built: PCP ${version}, C-only core (configure --with-systemd=yes --with-secure-sockets=no, Python, Perl, Qt, SELinux, bpf and the optional PMDAs off); real files below /usr and /etc, /var recreated by tmpfiles.d"
 {
     echo "shared libraries needed by the other shipped ELF files:"
     for f in "${elfs[@]}"; do readelf -d "${out}/root/${f}" | sed -n 's/.*(NEEDED)[[:space:]]*Shared library: \[\(.*\)\]/  \1/p'; done | sort -u

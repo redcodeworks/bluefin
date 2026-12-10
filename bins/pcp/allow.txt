@@ -15,6 +15,7 @@ no */pmmgr*
 # libraries (soname = file name; the dev symlinks, headers, pkg-config files and static libraries are not shipped)
 req usr/lib/x86_64-linux-gnu/libpcp.so.4
 req usr/lib/x86_64-linux-gnu/libpcp_pmda.so.3
+req usr/lib/x86_64-linux-gnu/libpcp_web.so.1
 opt usr/lib/x86_64-linux-gnu/libpcp_mmv.so.1
 opt usr/lib/x86_64-linux-gnu/libpcp_archive.so.1
 opt usr/lib/x86_64-linux-gnu/libpcp_import.so.2
@@ -29,6 +30,8 @@ req usr/bin/pmprobe
 req usr/bin/pmlogextract
 req usr/bin/pmlogsummary
 req usr/bin/pmlogdump
+req usr/bin/pmlogger
+opt usr/bin/pmlogctl
 opt usr/bin/pmdumplog
 opt usr/bin/pmevent
 opt usr/bin/pmstore

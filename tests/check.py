@@ -207,7 +207,7 @@ else:
         fail("bins/Containerfile: the pcp stage must be FROM toolchain and fetch the pinned commit")
     _pb = (root / "bins/pcp/build.sh").read_text()
     for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no",
-                  "--with-systemd=yes", "MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/"):
+                  "--with-systemd=yes", "--with-secure-sockets=no", "ac_cv_lib_inih_ini_parse=no ./configure", "MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/"):
         if _need not in _pb:
             fail(f"bins/pcp/build.sh lacks {_need}")
     _kinds = []
@@ -220,7 +220,7 @@ else:
             fail(f"bins/pcp/allow.txt: bad line {_l!r} (kind req|opt|no, a relative pattern, nothing below var/)")
         _kinds.append(tuple(_kp))
     for _need in ("usr/lib/x86_64-linux-gnu/libpcp.so.4", "usr/libexec/pcp/bin/pmcd", "usr/libexec/pcp/bin/pmlogger", "usr/bin/pminfo", "usr/lib/systemd/system/pmcd.service",
-                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf"):
+                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf", "usr/bin/pmlogger", "usr/lib/x86_64-linux-gnu/libpcp_web.so.1"):
         if ("req", _need) not in _kinds:
             fail(f"bins/pcp/allow.txt must require {_need}")
     for _unwanted in ("pmie", "pmproxy"):
