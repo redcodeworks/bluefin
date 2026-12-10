@@ -4,7 +4,8 @@ name: Build container image
 #   (second parent of the merge commit) to `latest` + `<date>` with the same digest; rebuild, push and sign only when
 #   no such image exists, so main never ships an unsigned or unknown image.
 # daily schedule (runs on main only, the default branch) and manual dispatch: rebuild, push as `latest` + `<date>`, sign;
-#   this is what picks up a new Dakota `:stable`.
+#   this is what picks up a new Dakota `:stable`. The scheduled run SKIPS the build (and so the push and the signing) when the
+#   digest of Dakota's `:stable` equals the base-digest label of the current `latest`; manual dispatch and pushes always build.
 # Pull requests run the fast checks in test.yml and require-testing-branch.yml, no image build.
 on:
   schedule:
@@ -15,12 +16,55 @@ on:
 
 env:
   IMAGE: ghcr.io/redcodeworks/dakota-layers
+  BASE_IMAGE: ghcr.io/projectbluefin/dakota:stable
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
+  check:
+    name: Resolve base image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      base_digest: ${{ steps.base.outputs.base_digest }}
+      skip: ${{ steps.base.outputs.skip }}
+    steps:
+      - name: Login to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Resolve the Dakota stable digest and decide whether a scheduled run can skip
+        id: base
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          command -v skopeo > /dev/null || sudo apt-get install -y skopeo
+          # digest of the top-level manifest (index) of the base tag, the same one `podman build` resolves
+          base_digest="sha256:$(skopeo inspect --raw "docker://${BASE_IMAGE}" | sha256sum | cut -d' ' -f1)"
+          [[ "${base_digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::could not resolve ${BASE_IMAGE}"; exit 1; }
+          echo "base_digest=${base_digest}" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          echo "Dakota ${BASE_IMAGE} is ${base_digest}"
+          # only the schedule may skip; manual dispatch and pushes always build
+          [ "${EVENT}" = schedule ] || exit 0
+          have=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.dakota-layers.base-digest" }}' "docker://${IMAGE}:latest" 2> /dev/null) || have=""
+          if [ -z "${have}" ] || [ "${have}" = "<no value>" ]; then
+            echo "::notice::building: ${IMAGE}:latest has no base-digest label (first run or unreadable)"
+          elif [ "${have}" = "${base_digest}" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::skipping the scheduled build: Dakota stable is unchanged (${base_digest}), latest already carries it"
+            echo "Skipped: Dakota stable unchanged (${base_digest})" >> "${GITHUB_STEP_SUMMARY}"
+          else
+            echo "::notice::building: Dakota stable changed (latest was built on ${have}, now ${base_digest})"
+          fi
+
   promote:
     name: Promote image
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -73,8 +117,8 @@ jobs:
 
   build:
     name: Build and push image
-    needs: promote
-    if: ${{ !cancelled() && needs.promote.outputs.promoted != 'true' }}
+    needs: [promote, check]
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.promote.outputs.promoted != 'true' && needs.check.outputs.skip != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -109,8 +153,10 @@ jobs:
       - name: Build
         env:
           GIT_SHA: ${{ github.sha }}
+          BASE_DIGEST: ${{ needs.check.outputs.base_digest }}
         run: |
-          podman build --pull=always --build-arg GIT_SHA="${GIT_SHA}" -t "${IMAGE}:build" .
+          # build on exactly the digest the check job resolved and record it as a label
+          podman build --pull=always --build-arg BASE="${BASE_IMAGE}@${BASE_DIGEST}" --build-arg BASE_DIGEST="${BASE_DIGEST}" --build-arg GIT_SHA="${GIT_SHA}" -t "${IMAGE}:build" .
       - name: Disk after the build
         run: |
           free=$(df --output=avail -BG / | tail -n1 | tr -dc 0-9)

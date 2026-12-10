@@ -34,6 +34,27 @@ if "!cancelled()" not in _cond or "needs.build.result" not in _cond:
 else:
     print("ok sign condition:", _cond)
 
+# scheduled rebuild skips when Dakota's stable is unchanged (Kevin, 2026-12-09): the check job resolves the base digest, the build uses it and labels it
+_bwf = (root / ".github/workflows/build.yml").read_text()
+_bc = str(_jobs["build"].get("if", ""))
+_ck = _jobs.get("check", {})
+_ckrun = "\n".join(str(st.get("run", "")) for st in _ck.get("steps", []))
+_cf = (root / "Containerfile").read_text()
+for _what, _ok in (
+    ("a check job that outputs skip and base_digest", {"skip", "base_digest"} <= set(_ck.get("outputs", {}))),
+    ("the skip decision only on the schedule event", '"${EVENT}" = schedule' in _ckrun),
+    ("the base-digest label read from latest", "io.redcodeworks.dakota-layers.base-digest" in _ckrun and ":latest" in _ckrun),
+    ("a missing label means build", '-z "${have}"' in _ckrun),
+    ("the build job needs check and honors skip", "check" in str(_jobs["build"].get("needs")) and "needs.check.outputs.skip != 'true'" in _bc and "needs.check.result" in _bc),
+    ("the build using BASE@digest and BASE_DIGEST", '--build-arg BASE="${BASE_IMAGE}@${BASE_DIGEST}"' in _bwf and '--build-arg BASE_DIGEST=' in _bwf),
+    ("the Containerfile label base-digest from ARG BASE_DIGEST", "ARG BASE_DIGEST=" in _cf and 'io.redcodeworks.dakota-layers.base-digest="${BASE_DIGEST}"' in _cf),
+    ("the sign job still requiring a non-empty digest", "needs.build.outputs.digest != ''" in str(_jobs["sign"].get("if", ""))),
+    ("the promotion still comparing the revision label", 'io.redcodeworks.dakota-layers.revision' in str(_jobs["promote"])),
+):
+    if not _ok:
+        fail(f"build.yml/Containerfile: skip-unchanged-base logic is missing {_what}")
+print("ok skip-unchanged-base logic")
+
 # bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
 _bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
 for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.result"), ("sign", "needs.assemble.result")):
