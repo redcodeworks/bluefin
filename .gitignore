@@ -183,3 +183,6 @@ cython_debug/
 
 # PyPI configuration file
 .pypirc
+
+# BuildStream project state written by bins/bst/track.sh and local-build.sh
+bins/bst/.bst/
