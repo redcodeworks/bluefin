@@ -4,8 +4,8 @@ ARG BASE=ghcr.io/projectbluefin/dakota:stable
 # The sched_ext schedulers and libextest.so come from ghcr.io/redcodeworks/dakota-bins, a files-only image built in this repo (bins/) and signed with its OWN key
 # (bins/dakota-bins.pub). Pinned by DIGEST; the tag only tells humans which build it is. CI verifies the pinned digest with cosign on every run, so a hand-edited digest
 # cannot ship unverified. Bump: a bins/ change merges to testing, bins.yml pushes and signs a new :testing, a follow-up PR sets the new tag and digest.
-ARG BINS_TAG=20261210-865c31d
-ARG BINS_DIGEST=sha256:13606b912317eae7f7fc25e7a638f033e8494d7126a8026659c6166b905153a2
+ARG BINS_TAG=20261210-3de7c28
+ARG BINS_DIGEST=sha256:062d5d9e944900fea63ee1a716ce780af0507d9e72dc8e6d43985e736f6b7cfa
 ARG BINS_IMAGE=ghcr.io/redcodeworks/dakota-bins:${BINS_TAG}@${BINS_DIGEST}
 
 FROM ${BASE} AS base
