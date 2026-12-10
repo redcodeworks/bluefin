@@ -178,7 +178,9 @@ for _wf in ("bins.yml", "test.yml"):
     if "cosign verify --key bins/dakota-bins.pub" not in (root / ".github/workflows" / _wf).read_text() or "dakota-builder@" not in (root / ".github/workflows" / _wf).read_text():
         fail(f"{_wf}: the BUILDER digest must be verified with bins/dakota-bins.pub")
 _pk = [l.strip() for l in (root / "bins/toolchain-packages.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
-for _need in ("clang-22", "libbpf-dev", "rustc", "cargo"):
+for _need in ("clang-22", "libbpf-dev", "rustc", "cargo",
+              # the pcp component (Performance Co-Pilot): bison/flex for libpcp's grammars, ps and gawk whose paths pcp.conf records, readline, OpenSSL, SASL, liblzma, systemd-analyze
+              "bison", "flex", "gawk", "procps", "libreadline-dev", "libncurses-dev", "libssl-dev", "libsasl2-dev", "liblzma-dev", "systemd", "zlib1g-dev", "libsystemd-dev", "pkg-config"):
     if _need not in _pk:
         fail(f"bins/toolchain-packages.txt lacks {_need}")
 if "BPF_CLANG=clang-22" not in _bcf or "check-bpf-clang.sh" not in _bcf:
