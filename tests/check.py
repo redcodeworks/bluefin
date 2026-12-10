@@ -34,6 +34,27 @@ if "!cancelled()" not in _cond or "needs.build.result" not in _cond:
 else:
     print("ok sign condition:", _cond)
 
+# scheduled rebuild skips when Dakota's stable is unchanged (Kevin, 2026-12-09): the check job resolves the base digest, the build uses it and labels it
+_bwf = (root / ".github/workflows/build.yml").read_text()
+_bc = str(_jobs["build"].get("if", ""))
+_ck = _jobs.get("check", {})
+_ckrun = "\n".join(str(st.get("run", "")) for st in _ck.get("steps", []))
+_cf = (root / "Containerfile").read_text()
+for _what, _ok in (
+    ("a check job that outputs skip and base_digest", {"skip", "base_digest"} <= set(_ck.get("outputs", {}))),
+    ("the skip decision only on the schedule event", '"${EVENT}" = schedule' in _ckrun),
+    ("the base-digest label read from latest", "io.redcodeworks.dakota-layers.base-digest" in _ckrun and ":latest" in _ckrun),
+    ("a missing label means build", '-z "${have}"' in _ckrun),
+    ("the build job needs check and honors skip", "check" in str(_jobs["build"].get("needs")) and "needs.check.outputs.skip != 'true'" in _bc and "needs.check.result" in _bc),
+    ("the build using BASE@digest and BASE_DIGEST", '--build-arg BASE="${BASE_IMAGE}@${BASE_DIGEST}"' in _bwf and '--build-arg BASE_DIGEST=' in _bwf),
+    ("the Containerfile label base-digest from ARG BASE_DIGEST", "ARG BASE_DIGEST=" in _cf and 'io.redcodeworks.dakota-layers.base-digest="${BASE_DIGEST}"' in _cf),
+    ("the sign job still requiring a non-empty digest", "needs.build.outputs.digest != ''" in str(_jobs["sign"].get("if", ""))),
+    ("the promotion still comparing the revision label", 'io.redcodeworks.dakota-layers.revision' in str(_jobs["promote"])),
+):
+    if not _ok:
+        fail(f"build.yml/Containerfile: skip-unchanged-base logic is missing {_what}")
+print("ok skip-unchanged-base logic")
+
 # bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
 _bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
 for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.result"), ("sign", "needs.assemble.result")):
@@ -117,6 +138,32 @@ else:
         if _need not in _gb:
             fail(f"bins/gamemode/build.sh lacks {_need}")
     print("ok gamemode component:", _ge.get("UPSTREAM_TAG"), _ge.get("UPSTREAM_COMMIT", "")[:12])
+# fuse2: libfuse 2.9.9 shared libraries only (AppImages need libfuse.so.2; Dakota has libfuse3 and fusermount3 only), release tarball pinned by sha256
+if "fuse2" not in _comps:
+    fail("bins/components.tsv must list fuse2")
+else:
+    _fe = dict(l.split("=", 1) for l in (root / "bins/fuse2/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
+    if _fe.get("UPSTREAM_REPO") != "libfuse/libfuse" or not re.fullmatch(r"[0-9a-f]{40}", _fe.get("UPSTREAM_COMMIT", "")) or not _fe.get("UPSTREAM_TAG", "").startswith("fuse-2."):
+        fail(f"bins/fuse2/upstream.env: expected libfuse/libfuse, a fuse-2.x tag and a 40-hex commit, got {_fe}")
+    _ft = dict(l.split("=", 1) for l in (root / "bins/fuse2/tarball.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
+    if not re.fullmatch(r"https://github\.com/libfuse/libfuse/releases/download/fuse-2\.[0-9.]+/fuse-2\.[0-9.]+\.tar\.gz", _ft.get("TARBALL_URL", "")) \
+            or not re.fullmatch(r"[0-9a-f]{64}", _ft.get("TARBALL_SHA256", "")):
+        fail(f"bins/fuse2/tarball.env: TARBALL_URL must be a libfuse 2.x release tarball and TARBALL_SHA256 64 hex, got {_ft}")
+    if _fe.get("UPSTREAM_TAG", "").removeprefix("fuse-") not in _ft.get("TARBALL_URL", ""):
+        fail("bins/fuse2: the tarball version differs from the tag in upstream.env")
+    if not re.search(r"^FROM toolchain AS fuse2$", _bcf, re.M) or "fetch-tarball.sh /binaries/fuse2/tarball.env" not in _bcf:
+        fail("bins/Containerfile: the fuse2 stage must be FROM toolchain and fetch the pinned tarball")
+    _fb = (root / "bins/fuse2/build.sh").read_text()
+    for _need in ("--disable-util", "--disable-example", "--disable-static", "--libdir=/usr/lib/x86_64-linux-gnu", "COPYING.LIB", "objdump -T", "Library soname", "-perm /6000"):
+        if _need not in _fb:
+            fail(f"bins/fuse2/build.sh lacks {_need}")
+    # no setuid helper, mount.fuse, udev or init file may be listed in the shipped allow-list
+    _fa = re.search(r"^files=\((.*)\)$", _fb, re.M)
+    if not _fa or re.search(r"fusermount|mount\.fuse|ulockmgr_server|udev|init\.d|bin/", _fa.group(1)):
+        fail("bins/fuse2/build.sh: the allow-list must hold the two shared libraries only")
+    if re.search(r"--enable-util|--enable-example|chmod\s+[0-7]*[4-7][0-7]{3}|chmod\s+\S*u\+s", _fb):
+        fail("bins/fuse2/build.sh must not build the helpers or set a setuid bit")
+    print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
 for _f in sorted((root / "bins").rglob("*.sh")):
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:

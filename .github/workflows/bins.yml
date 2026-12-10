@@ -1,5 +1,5 @@
 name: Dakota binaries image
-# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx, extest and gamemode, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
+# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx, extest, gamemode and fuse2, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
 # plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
 #   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, runs it against dakota:stable, pushes on testing. sign: signs the digest, then moves
 #   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
@@ -178,7 +178,7 @@ jobs:
           set -euo pipefail
           # built on Ubuntu glibc 2.43, run on Dakota: every shared library must exist there. A BPF load is not possible in a container: not tried.
           podman pull ghcr.io/projectbluefin/dakota:stable
-          files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* gamemode/root/usr/bin/gamemoded gamemode/root/usr/libexec/* | tr '\n' ' ')"
+          files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* gamemode/root/usr/bin/gamemoded gamemode/root/usr/libexec/* fuse2/root/usr/lib/x86_64-linux-gnu/*.so.*.* | tr '\n' ' ')"
           out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a binary needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
