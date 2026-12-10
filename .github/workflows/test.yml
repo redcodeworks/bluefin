@@ -38,13 +38,6 @@ jobs:
           ref="ghcr.io/redcodeworks/dakota-bins@${digest}"
           cosign verify --key bins/dakota-bins.pub "${ref}" > /dev/null || { echo "::error::the signature of ${ref} does not verify with bins/dakota-bins.pub"; exit 1; }
           echo "dakota-bins pinned: ${ref} (signature valid)"
-      - name: Verify the pinned dakota-builder image with the dakota-bins key
-        run: |
-          builder=$(sed -n 's/^BUILDER=//p' bins/builder.env)
-          [[ "${builder}" =~ ^ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@(sha256:[0-9a-f]{64})$ ]] || { echo "::error::BUILDER in bins/builder.env must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<digest>"; exit 1; }
-          ref="ghcr.io/redcodeworks/dakota-builder@${BASH_REMATCH[1]}"
-          cosign verify --key bins/dakota-bins.pub "${ref}" > /dev/null || { echo "::error::the signature of ${ref} does not verify with bins/dakota-bins.pub"; exit 1; }
-          echo "builder pinned: ${builder} (signature valid)"
 
   secrets:
     name: secrets

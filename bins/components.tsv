@@ -1,6 +1,6 @@
-# component [builder]  (one stage each in bins/Containerfile; `bst` = built by bins/bst/local-build.sh with BuildStream instead; every component is required)
+# component (every component is built by BuildStream: bins/bst/elements/<c>.bst, post-processed by bins/<c>/postprocess.sh; every component is required)
 scx
 extest
 gamemode
 fuse2
-pcp	bst
+pcp
