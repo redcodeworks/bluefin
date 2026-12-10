@@ -370,6 +370,42 @@ else:
     if not _fa or re.search(r"fusermount|mount\.fuse|ulockmgr_server|udev|init\.d|bin/", _fa.group(1)):
         fail("bins/fuse2/postprocess.sh: the allow-list must hold the two shared libraries only")
     print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
+# the Rust components: scx and extest, crates vendored by the `cargo` source (ref filled by bins/bst/track.sh), built offline
+_pj_plugins = yaml.safe_load((root / "bins/bst/project.conf").read_text()).get("plugins", [])
+if not any(p.get("origin") == "pip" and "cargo" in p.get("sources", []) and "git" in p.get("sources", []) for p in _pj_plugins):
+    fail("bins/bst/project.conf: the pip plugin entry must provide the git and cargo sources")
+for _c in ("scx", "extest"):
+    if _c not in _bst_comps:
+        fail(f"bins/components.tsv must list {_c} with the builder column `bst`")
+        continue
+    _rel = _elements[_c]
+    _ru = dict(l.split("=", 1) for l in (root / "bins" / _c / "upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
+    _srcs = _rel["sources"]
+    if [s_["kind"] for s_ in _srcs] != ["git", "cargo"] or _srcs[0].get("ref") != _ru.get("UPSTREAM_COMMIT") or not isinstance(_srcs[1].get("ref"), list):
+        fail(f"bins/bst/elements/{_c}.bst: sources must be the git source at the commit of upstream.env followed by a cargo source with a ref list")
+    _rc = _cmds(_rel)
+    if "cargo build --release --frozen --offline" not in _rc:
+        fail(f"bins/bst/elements/{_c}.bst: cargo must run --frozen --offline against the vendored crates")
+    _rdeps = "\n".join(_rel.get("build-depends", []))
+    if "components/rust.bst" not in _rdeps:
+        fail(f"bins/bst/elements/{_c}.bst must build-depend on Dakota's freedesktop-sdk rust")
+if "scx" in _bst_comps:
+    _tsv = [l.split("\t")[0] for l in (root / "bins/scx/schedulers.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
+    _scxv = _elements["scx"].get("variables", {}).get("schedulers", "").split()
+    if _tsv != _scxv or not _tsv:
+        fail(f"bins/bst/elements/scx.bst: the `schedulers` variable {_scxv} must equal bins/scx/schedulers.tsv {_tsv}")
+    for _need in ("clang --print-targets", "-target bpf -mcpu=v4", "-disable-ldsx", "-disable-gotox", "BPF_CLANG=clang", "scx-record"):
+        if _need not in _cmds(_elements["scx"]):
+            fail(f"bins/bst/elements/scx.bst lacks {_need}")
+    if "scheduler" not in (root / "bins/scx/postprocess.sh").read_text() or "schedulers.tsv" not in (root / "bins/scx/postprocess.sh").read_text():
+        fail("bins/scx/postprocess.sh must write schedulers.tsv")
+if "extest" in _bst_comps:
+    for _need in ("--target x86_64-unknown-linux-gnu", "lib64/libextest.so", "lib/x86_64-linux-gnu/libextest.so"):
+        if _need not in _cmds(_elements["extest"]):
+            fail(f"bins/bst/elements/extest.bst lacks {_need}")
+if not (root / "bins/bst/track.sh").is_file() or (root / "bins/bst/gen-cargo-refs.py").exists():
+    fail("bins/bst/track.sh must exist (and the cargo2 generator gen-cargo-refs.py must not: the cargo source tracks itself)")
+print("ok rust components: cargo source after git, offline build, schedulers list, track.sh")
 # pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
 # allow-list in allow.txt, nothing below /var shipped
 if "pcp" not in _comps or "pcp" not in _bst_comps:
@@ -382,7 +418,7 @@ else:
         fail("bins/pcp: the Ubuntu recipe (build.sh, Containerfile stage) is replaced by BuildStream, not kept next to it")
     _pj = (root / "bins/bst/project.conf").read_text()
     _pjy = yaml.safe_load(_pj)
-    if {"origin": "pip", "package-name": "buildstream-plugins", "sources": ["git"]} not in _pjy.get("plugins", []):
+    if not any(p.get("origin") == "pip" and p.get("package-name") == "buildstream-plugins" and "git" in p.get("sources", []) for p in _pjy.get("plugins", [])):
         fail("bins/bst/project.conf: the git source plugin must come from the pip package buildstream-plugins (a junction origin cannot load the source of the junction itself)")
     for _need in ("min-version: 2.5", "github: https://github.com/", "https://gbm.gnome.org:11003", "https://cache.projectbluefin.io:11001"):
         if _need not in _pj:
@@ -467,8 +503,6 @@ for _need in ("clang-22", "libbpf-dev", "rustc", "cargo",
               "bison", "flex", "gawk", "procps", "libreadline-dev", "libncurses-dev", "libssl-dev", "libsasl2-dev", "liblzma-dev", "systemd", "zlib1g-dev", "libsystemd-dev", "pkg-config"):
     if _need not in _pk:
         fail(f"bins/toolchain-packages.txt lacks {_need}")
-if "BPF_CLANG=clang-22" not in _bcf or "check-bpf-clang.sh" not in _bcf:
-    fail("bins/Containerfile: the scx stage must set BPF_CLANG=clang-22 and run check-bpf-clang.sh")
 if re.search(r"flatpak|LLVM_URL", _bcf):
     fail("bins/Containerfile: no flatpak or LLVM tarball any more (Ubuntu builder)")
 print("ok bins:", _comps)

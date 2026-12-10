@@ -8,21 +8,4 @@ FROM ${BUILDER} AS toolchain
 # the record of what the builder holds (dpkg-query versions plus rustc, cargo, clang-22, bpftool), printed into the build log
 RUN grep -E '^# ' /usr/share/dakota-builder/packages.txt
 
-# ---- scx
-FROM toolchain AS scx
-COPY lib /binaries/lib
-COPY scx /binaries/scx
-RUN /binaries/lib/fetch-source.sh /binaries/scx/upstream.env /src
-# BPF_CLANG is clang-22 from Ubuntu's universe; the assertion fails the stage unless it lists the bpf target and accepts the options scx passes. A build tool only.
-ENV BPF_CLANG=clang-22
-RUN /binaries/scx/check-bpf-clang.sh "${BPF_CLANG}"
-RUN STAGE_SH=/binaries/lib/stage.sh /binaries/scx/build.sh /binaries/scx/schedulers.tsv /binaries/scx/upstream.env /src /out
-
-# ---- extest
-FROM toolchain AS extest
-COPY lib /binaries/lib
-COPY extest /binaries/extest
-RUN /binaries/lib/fetch-source.sh /binaries/extest/upstream.env /src
-RUN STAGE_SH=/binaries/lib/stage.sh /binaries/extest/build.sh /binaries/extest/upstream.env /src /out
-
-# gamemode, fuse2 and pcp are NOT built here: they are built with BuildStream against Dakota's own runtime (bins/bst, bins/bst/local-build.sh), see the `build` job of bins.yml.
+# scx, extest, gamemode, fuse2 and pcp are NOT built here: they are built with BuildStream against Dakota's own runtime (bins/bst, bins/bst/local-build.sh), see the `build` job of bins.yml.

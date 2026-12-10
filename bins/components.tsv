@@ -1,6 +1,6 @@
 # component [builder]  (one stage each in bins/Containerfile; `bst` = built by bins/bst/local-build.sh with BuildStream instead; every component is required)
-scx
-extest
+scx	bst
+extest	bst
 gamemode	bst
 fuse2	bst
 pcp	bst
