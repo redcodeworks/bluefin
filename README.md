@@ -40,6 +40,25 @@ skopeo inspect docker://ghcr.io/redcodeworks/dakota-layers:latest | grep -E 'dak
 To check the image's signature before switching: `cosign verify --key cosign.pub ghcr.io/redcodeworks/dakota-layers:latest`
 (`cosign.pub` is in this repository).
 
+## Adding software
+
+Dakota's system files are read-only and it has no package manager, so programs come from elsewhere. In order of preference:
+
+1. **A distrobox** for development and work environments. The same goes for games and anything 32-bit: this image has no gaming variant, so
+   Steam and friends live in a box (mine is called `steambox`).
+2. **Homebrew** for command-line tools.
+3. **Flatpak** for graphical apps.
+4. **Quadlets** (rootless containers managed by systemd) for servers and services. They are kept out of this image on purpose.
+5. **systemd-sysext** is not used here; it is an optional, advanced route that I have not tried on Dakota.
+6. **This image's Containerfile** only for system-level changes, which should be rare. It adds files, not packages. Pull requests that change
+   it follow the one-area-per-PR rule in the project notes.
+
+## Updates
+
+Dakota builds its `testing` channel daily and its maintainers promote it to `stable` on demand, so stable releases arrive irregularly (days to
+weeks apart). This image follows `stable`: it is rebuilt daily, so it picks up whatever `stable` is at that moment, and what you get as
+`latest` is that rebuild after my own testing step.
+
 ## Contributing
 
 This is a personal project. Issues and pull requests are welcome, but they may sit unanswered.
