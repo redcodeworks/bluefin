@@ -468,6 +468,18 @@ else:
     for _unwanted in ("pmie", "pmproxy"):
         if ("no", f"*/{_unwanted}*") not in _kinds:
             fail(f"bins/pcp/allow.txt must exclude {_unwanted}")
+    _noset = {k[1] for k in _kinds if k[0] == "no"}
+    _pytools = "buddyinfo dmcache dstat free geolocate iostat ipcs meminfo mpstat netstat nfsiostat numastat pidstat ps rocestat slabinfo ss tapestat uptime verify zoneinfo".split()
+    for _t in _pytools:
+        if f"usr/libexec/pcp/bin/pcp-{_t}" not in _noset:
+            fail(f"bins/pcp/allow.txt: the Python tool pcp-{_t} must be excluded with an exact `no` line")
+    for _need in ("usr/bin/pmiostat", "usr/libexec/pcp/bin/pcp-lvmcache", "etc/pcp/dstat/*", "etc/pcp/pmrep/*", "etc/pcp/pmlogrewrite/nfsclient_migrate.conf", "*.opt-1.pyc", "*.pyo"):
+        if _need not in _noset:
+            fail(f"bins/pcp/allow.txt must exclude {_need}")
+    if any(n.startswith("usr/libexec/pcp/bin/pcp-") and "*" in n for n in _noset):
+        fail("bins/pcp/allow.txt: no pcp-* glob (pcp-atop and pcp-htop are ELF tools that must keep shipping)")
+    if any(k[0] != "no" and (k[1].endswith(".pyo") or "opt-1" in k[1]) for k in _kinds):
+        fail("bins/pcp/allow.txt: only the plain .cpython-314.pyc files may ship, no .opt-1.pyc or .pyo")
     _bw = (root / ".github/workflows/bins.yml").read_text()
     if "check-conf-progs.sh" not in _bw or "LD_LIBRARY_PATH" not in _bw or "/t/pcp/root" not in _bw:
         fail("bins.yml: the assemble job must ldd the pcp files, check the pcp.conf programs and run pminfo in dakota:stable")
