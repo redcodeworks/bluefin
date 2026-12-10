@@ -18,7 +18,7 @@ echo enabled > "${T}/sys/state"
 cat > "${T}/bin/distrobox" <<'S'
 #!/bin/bash
 case "$*" in
-    *"command -v"*) echo precheck >> "${T}/box.precheck"; [ "${STUB_BOX:-ok}" = ok ] || exit 1; exit 0 ;;
+    *"command -v"*|*"test -x /usr/bin/steam"*) echo precheck >> "${T}/box.precheck"; [ "${STUB_BOX:-ok}" = ok ] || exit 1; exit 0 ;;
     *"steam -shutdown"*) echo "$*" >> "${T}/box.shutdown"; [ -z "${STUB_SHUTDOWN_ENDS:-}" ] || : > "${T}/alive"; exit 0 ;;
 esac
 echo "$*" >> "${T}/box.calls"
@@ -70,12 +70,13 @@ prep='{ [ ! -x /usr/local/bin/steambox-x11-fix ] || sudo -n /usr/local/bin/steam
 # 1. default case: the exact composed command, FSR upscaler, no scheduler step, run file gone afterwards
 reset
 session || die "the session wrapper failed in the default case"
-want="enter -n steambox -- sh -c ${prep}${bus}exec env LIBSEAT_BACKEND=logind gamescope --backend drm -F fsr -e -- env PROTON_ENABLE_WAYLAND=0 steam -steamos3 -gamepadui"
+want="enter -n steambox -- sh -c ${prep}${bus}exec env LIBSEAT_BACKEND=logind gamescope --backend drm -F fsr -e -- env PROTON_ENABLE_WAYLAND=0 /usr/bin/steam -steamos3 -gamepadui"
 [ "$(cat "${T}/box.calls")" = "${want}" ] || die "default command differs:
 $(cat "${T}/box.calls")
 want:
 ${want}"
 [ ! -e "${T}/systemctl.calls" ] || die "the default (skip) must not touch the scheduler: $(cat "${T}/systemctl.calls")"
+grep -q " /usr/bin/steam -steamos3 -gamepadui" "${T}/box.calls" && ! grep -Eq "(^|[ =])steam -steamos3" "${T}/box.calls" || die "steam is not called by absolute path"
 grep -q 'starting: distrobox enter' "${T}/logger.calls" || die "the start was not logged with logger"
 [ ! -e "${T}/xdg/dakota-steamos-session.run" ] || die "the run file was not removed on exit"
 echo "ok session: default command, no scheduler step, run file removed"
@@ -85,7 +86,7 @@ reset
 printf 'SCREEN_WIDTH=5120\nexport SCREEN_HEIGHT="2160"\nREFRESH_RATE=120\nADAPTIVE_SYNC=1\nOUTPUT_CONNECTOR=DP-1\nUNKNOWN=1\n' > "${T}/userenv/10-steamos-session.conf"
 mkdir -p "${T}/drm/card0/device" "${T}/home/.local/lib/extest/lib64"; echo 0x1002 > "${T}/drm/card0/device/vendor"; : > "${T}/home/.local/lib/extest/lib64/libextest.so"
 session || die "the wrapper failed with a settings file"
-want="enter -n steambox -- sh -c ${prep}${bus}exec env LIBSEAT_BACKEND=logind gamescope --backend drm --prefer-output DP-1 -W 5120 -H 2160 -r 120 -F fsr --adaptive-sync -e -- env PROTON_ENABLE_WAYLAND=0 PROTON_FSR4_UPGRADE=1 LD_PRELOAD=${T}/home/.local/lib/extest/lib64/libextest.so steam -steamos3 -gamepadui"
+want="enter -n steambox -- sh -c ${prep}${bus}exec env LIBSEAT_BACKEND=logind gamescope --backend drm --prefer-output DP-1 -W 5120 -H 2160 -r 120 -F fsr --adaptive-sync -e -- env PROTON_ENABLE_WAYLAND=0 PROTON_FSR4_UPGRADE=1 LD_PRELOAD=${T}/home/.local/lib/extest/lib64/libextest.so /usr/bin/steam -steamos3 -gamepadui"
 [ "$(cat "${T}/box.calls")" = "${want}" ] || die "settings-file command differs:
 $(cat "${T}/box.calls")
 want:
@@ -152,7 +153,7 @@ echo "ok session: a quick gamescope failure is logged with where to look"
 # 4. a missing box (or no steam/gamescope in it): a clear log line, exit non-zero, nothing started, no run file
 reset
 reset; "${E[@]}" STUB_BOX=missing "${lib}/steamos-session" 2> "${T}/session.err"; [ $? -ne 0 ] || die "a missing box must exit non-zero"
-grep -q "missing or has no steam or no gamescope" "${T}/logger.calls" || die "the missing box was not logged clearly"
+grep -q "missing or has no /usr/bin/steam or no gamescope" "${T}/logger.calls" || die "the missing box was not logged clearly"
 [ ! -e "${T}/box.calls" ] || die "gamescope was started although the box check failed"
 [ ! -e "${T}/xdg/dakota-steamos-session.run" ] || die "a run file exists for a session that never started"
 echo "ok session: missing box logged, exit non-zero, nothing started"

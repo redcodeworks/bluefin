@@ -99,13 +99,13 @@ if [[ -n "${GAMESCOPE_EXTRA_ARGS-}" ]]; then
 fi
 args+=(-e)
 
-# the box must exist and hold Steam and gamescope; otherwise say so and let GDM return to the login screen (no hang: the check is bounded)
+# the box must exist and hold Steam and gamescope (Steam by absolute path: the shared home puts ~/.local/bin launchers in front of the box's binaries when it leads the PATH); otherwise say so and let GDM return to the login screen (no hang: the check is bounded)
 if ! command -v distrobox >/dev/null 2>&1; then
 	log "distrobox is not installed: the SteamOS session needs the distrobox '${box}' with Steam and gamescope in it"
 	exit 1
 fi
-if ! timeout "${DAKOTA_STEAMOS_BOX_TIMEOUT:-120}" distrobox enter -n "${box}" -- sh -c 'command -v gamescope >/dev/null 2>&1 && command -v steam >/dev/null 2>&1'; then
-	log "the distrobox '${box}' is missing or has no steam or no gamescope (or it did not start in time): create it and install both in it, see /usr/share/dakota-layers/steamos-session.conf"
+if ! timeout "${DAKOTA_STEAMOS_BOX_TIMEOUT:-120}" distrobox enter -n "${box}" -- sh -c 'command -v gamescope >/dev/null 2>&1 && test -x /usr/bin/steam'; then
+	log "the distrobox '${box}' is missing or has no /usr/bin/steam or no gamescope (or it did not start in time): create it and install both in it, see /usr/share/dakota-layers/steamos-session.conf"
 	exit 1
 fi
 
@@ -143,7 +143,7 @@ fi
 printf -v gs_q '%q ' "${args[@]}"
 printf -v env_q '%q ' "${steam_env[@]}"
 printf -v seat_q '%q ' "${seat_env[@]}"
-inner="${prep}${bus_prep}exec env ${seat_q}gamescope ${gs_q}-- env ${env_q}steam -steamos3 -gamepadui"
+inner="${prep}${bus_prep}exec env ${seat_q}gamescope ${gs_q}-- env ${env_q}/usr/bin/steam -steamos3 -gamepadui"
 
 # The session scheduler: the library's `chosen` reads the user's GameMode file; here the choice is GAMESCOPE_SESSION_SCHED (skip, none or a registered scheduler)
 session_sched=skip
@@ -166,7 +166,7 @@ if [[ "${sched_lib}" == true ]]; then
 	fi
 fi
 
-log "starting: distrobox enter -n ${box} -- gamescope ${args[*]} -- steam -steamos3 -gamepadui (scheduler: ${session_sched})"
+log "starting: distrobox enter -n ${box} -- gamescope ${args[*]} -- /usr/bin/steam -steamos3 -gamepadui (scheduler: ${session_sched})"
 
 # the end: the library's scheduler_end puts the boot choice back when the start left its marker; when the start was cut short but our scheduler is loaded
 # and is not the boot choice, it is put back as well
