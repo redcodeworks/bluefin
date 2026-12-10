@@ -308,22 +308,40 @@ for _c in _comps:
         continue
     if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
         fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
-if "gamemode" not in _comps:
-    fail("bins/components.tsv must list gamemode")
+_elements = {}
+for _c in _bst_comps:
+    _elements[_c] = yaml.safe_load((root / "bins/bst/elements" / f"{_c}.bst").read_text())
+    if _elements[_c].get("kind") != "manual":
+        fail(f"bins/bst/elements/{_c}.bst: kind manual expected")
+    for _sh in ("postprocess.sh",):
+        if not (root / "bins" / _c / _sh).is_file():
+            fail(f"bins/{_c}/{_sh} is missing")
+    if (root / "bins" / _c / "build.sh").exists():
+        fail(f"bins/{_c}/build.sh: the Ubuntu recipe is replaced by BuildStream, not kept next to it")
+def _cmds(_el):
+    return "\n".join(str(x) for k in ("configure-commands", "build-commands", "install-commands") for x in _el["config"].get(k, []))
+if "gamemode" not in _bst_comps:
+    fail("bins/components.tsv must list gamemode with the builder column `bst`")
 else:
     _ge = dict(l.split("=", 1) for l in (root / "bins/gamemode/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _ge.get("UPSTREAM_REPO") != "FeralInteractive/gamemode" or not re.fullmatch(r"[0-9a-f]{40}", _ge.get("UPSTREAM_COMMIT", "")) or not _ge.get("UPSTREAM_TAG"):
         fail(f"bins/gamemode/upstream.env: expected FeralInteractive/gamemode, a tag and a 40-hex commit, got {_ge}")
-    if not re.search(r"^FROM toolchain AS gamemode$", _bcf, re.M):
-        fail("bins/Containerfile: the gamemode stage must be FROM toolchain")
-    _gb = (root / "bins/gamemode/build.sh").read_text()
-    for _need in ("--force-fallback-for=inih", "-Dinih:default_library=static", "-Dwith-examples=false"):
-        if _need not in _gb:
-            fail(f"bins/gamemode/build.sh lacks {_need}")
+    _gel = _elements["gamemode"]
+    if _gel["sources"][0].get("ref") != _ge["UPSTREAM_COMMIT"] or _gel["sources"][0]["url"] != "github:FeralInteractive/gamemode.git":
+        fail("bins/bst/elements/gamemode.bst: the source must be FeralInteractive/gamemode at the commit of bins/gamemode/upstream.env")
+    for _need in ("-Dwith-examples=false", "-Dwith-sd-bus-provider=systemd", "-Dwith-privileged-group=gamemode", "meson install", "gamemode-record"):
+        if _need not in _cmds(_gel):
+            fail(f"bins/bst/elements/gamemode.bst lacks {_need}")
+    if "force-fallback" in _cmds(_gel) or "inih:default_library" in _cmds(_gel):
+        fail("bins/bst/elements/gamemode.bst: inih is Dakota's own library now (no static wrap build)")
+    _gp = (root / "bins/gamemode/postprocess.sh").read_text()
+    for _need in ("usr/bin/gamemoded", "usr/libexec/cpugovctl", "usr/libexec/procsysctl", "-perm /6000", "MAX_GLIBC", "RPATH", "gamemode.ini"):
+        if _need not in _gp:
+            fail(f"bins/gamemode/postprocess.sh lacks {_need}")
     print("ok gamemode component:", _ge.get("UPSTREAM_TAG"), _ge.get("UPSTREAM_COMMIT", "")[:12])
 # fuse2: libfuse 2.9.9 shared libraries only (AppImages need libfuse.so.2; Dakota has libfuse3 and fusermount3 only), release tarball pinned by sha256
-if "fuse2" not in _comps:
-    fail("bins/components.tsv must list fuse2")
+if "fuse2" not in _bst_comps:
+    fail("bins/components.tsv must list fuse2 with the builder column `bst`")
 else:
     _fe = dict(l.split("=", 1) for l in (root / "bins/fuse2/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _fe.get("UPSTREAM_REPO") != "libfuse/libfuse" or not re.fullmatch(r"[0-9a-f]{40}", _fe.get("UPSTREAM_COMMIT", "")) or not _fe.get("UPSTREAM_TAG", "").startswith("fuse-2."):
@@ -334,18 +352,23 @@ else:
         fail(f"bins/fuse2/tarball.env: TARBALL_URL must be a libfuse 2.x release tarball and TARBALL_SHA256 64 hex, got {_ft}")
     if _fe.get("UPSTREAM_TAG", "").removeprefix("fuse-") not in _ft.get("TARBALL_URL", ""):
         fail("bins/fuse2: the tarball version differs from the tag in upstream.env")
-    if not re.search(r"^FROM toolchain AS fuse2$", _bcf, re.M) or "fetch-tarball.sh /binaries/fuse2/tarball.env" not in _bcf:
-        fail("bins/Containerfile: the fuse2 stage must be FROM toolchain and fetch the pinned tarball")
-    _fb = (root / "bins/fuse2/build.sh").read_text()
-    for _need in ("--disable-util", "--disable-example", "--disable-static", "--libdir=/usr/lib/x86_64-linux-gnu", "COPYING.LIB", "objdump -T", "Library soname", "-perm /6000"):
+    _fel = _elements["fuse2"]
+    _fsrc = _fel["sources"][0]
+    if _fsrc.get("kind") != "tar" or _fsrc.get("ref") != _ft["TARBALL_SHA256"] or _fsrc.get("url") != "github:" + _ft["TARBALL_URL"].removeprefix("https://github.com/"):
+        fail("bins/bst/elements/fuse2.bst: the tar source must be the release tarball of bins/fuse2/tarball.env with its sha256 as ref")
+    for _need in ("--disable-util", "--disable-example", "--disable-static", "--libdir=/usr/lib/x86_64-linux-gnu", "COPYING.LIB"):
+        if _need not in _cmds(_fel):
+            fail(f"bins/bst/elements/fuse2.bst lacks {_need}")
+    if re.search(r"--enable-util|--enable-example|chmod\s+[0-7]*[4-7][0-7]{3}|chmod\s+\S*u\+s", _cmds(_fel)):
+        fail("bins/bst/elements/fuse2.bst must not build the helpers or set a setuid bit")
+    _fb = (root / "bins/fuse2/postprocess.sh").read_text()
+    for _need in ("objdump -T", "Library soname", "-perm /6000", "RPATH"):
         if _need not in _fb:
-            fail(f"bins/fuse2/build.sh lacks {_need}")
+            fail(f"bins/fuse2/postprocess.sh lacks {_need}")
     # no setuid helper, mount.fuse, udev or init file may be listed in the shipped allow-list
     _fa = re.search(r"^files=\((.*)\)$", _fb, re.M)
     if not _fa or re.search(r"fusermount|mount\.fuse|ulockmgr_server|udev|init\.d|bin/", _fa.group(1)):
-        fail("bins/fuse2/build.sh: the allow-list must hold the two shared libraries only")
-    if re.search(r"--enable-util|--enable-example|chmod\s+[0-7]*[4-7][0-7]{3}|chmod\s+\S*u\+s", _fb):
-        fail("bins/fuse2/build.sh must not build the helpers or set a setuid bit")
+        fail("bins/fuse2/postprocess.sh: the allow-list must hold the two shared libraries only")
     print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
 # pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
 # allow-list in allow.txt, nothing below /var shipped
