@@ -31,3 +31,10 @@ COPY lib /binaries/lib
 COPY gamemode /binaries/gamemode
 RUN /binaries/lib/fetch-source.sh /binaries/gamemode/upstream.env /src
 RUN STAGE_SH=/binaries/lib/stage.sh /binaries/gamemode/build.sh /binaries/gamemode/upstream.env /src /out
+
+# ---- fuse2 (libfuse.so.2 and libulockmgr.so.1 only, for AppImages; built from the release tarball, pinned by sha256, so the builder needs no autotools)
+FROM toolchain AS fuse2
+COPY lib /binaries/lib
+COPY fuse2 /binaries/fuse2
+RUN /binaries/fuse2/fetch-tarball.sh /binaries/fuse2/tarball.env /src
+RUN STAGE_SH=/binaries/lib/stage.sh /binaries/fuse2/build.sh /binaries/fuse2/upstream.env /src /out
