@@ -4,8 +4,8 @@ ARG BASE=ghcr.io/projectbluefin/dakota:stable
 # The sched_ext schedulers and libextest.so come from ghcr.io/redcodeworks/dakota-bins, a files-only image built in this repo (bins/) and signed with its OWN key
 # (bins/dakota-bins.pub). Pinned by DIGEST; the tag only tells humans which build it is. CI verifies the pinned digest with cosign on every run, so a hand-edited digest
 # cannot ship unverified. Bump: a bins/ change merges to testing, bins.yml pushes and signs a new :testing, a follow-up PR sets the new tag and digest.
-ARG BINS_TAG=20261209-2ae43ca
-ARG BINS_DIGEST=sha256:ad94cf51d133a9fbdd4d5315080f4038cdd1b0db3dd9bc4f12e6e28304bd04f8
+ARG BINS_TAG=20261210-7eb68e8
+ARG BINS_DIGEST=sha256:67a26984f4bae5b5fe21cfc5f96c8f4b7c9a7913517c1e32003b006dc1511848
 ARG BINS_IMAGE=ghcr.io/redcodeworks/dakota-bins:${BINS_TAG}@${BINS_DIGEST}
 
 FROM ${BASE} AS base
@@ -49,6 +49,10 @@ COPY --from=scx /out/ /
 COPY --from=binaries /gamemode/root/ /
 COPY --from=binaries /gamemode/LICENSES/ /usr/share/licenses/dakota-layers-gamemode/
 COPY --from=binaries /gamemode/SOURCE /gamemode/BUILDINFO /usr/share/licenses/dakota-layers-gamemode/
+# libfuse 2.9.9 shared libraries only (libfuse.so.2, libulockmgr.so.1) for type 2 AppImages; no fusermount, mount.fuse or setuid helper: Dakota's fusermount3 stays the mount helper
+COPY --from=binaries /fuse2/root/ /
+COPY --from=binaries /fuse2/LICENSES/ /usr/share/licenses/dakota-layers-fuse2/
+COPY --from=binaries /fuse2/SOURCE /fuse2/BUILDINFO /usr/share/licenses/dakota-layers-fuse2/
 COPY --from=patch /out/ /
 COPY cosign.pub /etc/pki/containers/redcodeworks-dakota-layers.pub
 COPY --from=policy /out/policy.json /etc/containers/policy.json
