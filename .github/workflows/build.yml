@@ -6,7 +6,7 @@ name: Build container image
 # daily schedule (runs on main only, the default branch) and manual dispatch: rebuild, push as `latest` + `<date>`, sign;
 #   this is what picks up a new Dakota `:stable`. The scheduled run SKIPS the build (and so the push and the signing) when the
 #   digest of Dakota's `:stable` equals the base-digest label of the current `latest`; manual dispatch and pushes always build.
-# A push to `testing` that changes ONLY bins/, builder/, tests/, CLAUDE.md, README.md or the bins/builder workflows skips `Build and push image` and `Sign image` (the Containerfile copies the PINNED
+# A push to `testing` that changes ONLY bins/, tests/, CLAUDE.md, README.md or the bins workflow skips `Build and push image` and `Sign image` (the Containerfile copies the PINNED
 #   dakota-bins digest and no Containerfile COPY reads docs or tests, so such a push cannot change the image). The workflow still starts on every push (no `paths:` filter: the main ruleset requires those two checks on the
 #   testing tip, and a filtered-out workflow would leave them pending); a job skipped by its `if` reports as passed. Every other push, and the schedule, dispatch and main, build.
 # The build job also checks the PINNED dakota-bins against the base it builds on (scripts/check-bins-on-base.sh) before building; the scheduled `drift` job compares the Dakota commit
@@ -61,10 +61,10 @@ jobs:
           files=$(git diff --name-only "${BEFORE}" "${SHA}") || { echo "building: git diff failed"; exit 0; }
           [ -n "${files}" ] || { echo "building: the push changes no file"; exit 0; }
           echo "changed files in ${BEFORE:0:7}..${SHA:0:7}:"; echo "${files}"
-          others=$(grep -vE '^(bins/|builder/|tests/|CLAUDE\.md$|README\.md$|\.github/workflows/(bins|builder)\.yml$)' <<<"${files}" || true)
+          others=$(grep -vE '^(bins/|tests/|CLAUDE\.md$|README\.md$|\.github/workflows/bins\.yml$)' <<<"${files}" || true)
           if [ -n "${others}" ]; then echo "building: files that can change the image:"; echo "${others}"; exit 0; fi
           echo "bins_only=true" >> "$GITHUB_OUTPUT"
-          echo "::notice::skipping the image build: the push changes only files that cannot change the image (bins, builder, tests, CLAUDE.md, README.md)"
+          echo "::notice::skipping the image build: the push changes only files that cannot change the image (bins, tests, CLAUDE.md, README.md)"
           echo "Skipped: push of files that cannot change the image (${BEFORE:0:7}..${SHA:0:7})" >> "${GITHUB_STEP_SUMMARY}"
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0

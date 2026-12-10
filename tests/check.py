@@ -72,7 +72,7 @@ else:
         ("only a push to testing may skip", '[ "${EVENT}" != push ] || [ "${REF}" != refs/heads/testing ]' in _rr),
         ("build on a new branch or missing before", "^0+$" in _rr and "git cat-file -e" in _rr),
         ("the whole pushed range diffed", 'git diff --name-only "${BEFORE}" "${SHA}"' in _rr),
-        ("the allow-list of files that cannot change the image, and nothing else", "^(bins/|builder/|tests/|CLAUDE\\.md$|README\\.md$|\\.github/workflows/(bins|builder)\\.yml$)" in _rr),
+        ("the allow-list of files that cannot change the image, and nothing else", "^(bins/|tests/|CLAUDE\\.md$|README\\.md$|\\.github/workflows/bins\\.yml$)" in _rr),
         ("build when the range changes no file", "changes no file" in _rr),
     ):
         if not _ok:
@@ -89,7 +89,7 @@ for _ev in ("schedule", "workflow_dispatch"):
 # nothing that can change the image may be in the skip allow-list: no COPY/ADD or bind mount of docs or tests, and the build and sign jobs do not run the tests
 _cfsrc = (root / "Containerfile").read_text()
 for _l in _cfsrc.splitlines():
-    if re.match(r"\s*(COPY|ADD)\b", _l) and "--from" not in _l and re.search(r"(^|\s)(\.|tests/?|CLAUDE\.md|README\.md|bins/?|builder/?)(\s|$)", _l.split(None, 1)[1]):
+    if re.match(r"\s*(COPY|ADD)\b", _l) and "--from" not in _l and re.search(r"(^|\s)(\.|tests/?|CLAUDE\.md|README\.md|bins/?)(\s|$)", _l.split(None, 1)[1]):
         fail(f"Containerfile: {_l.strip()!r} copies a path the image-skip allow-list treats as irrelevant")
 for _j in ("build", "sign"):
     if re.search(r"tests/|check\.py|CLAUDE\.md|README\.md", str(_jobs[_j])):
@@ -120,7 +120,7 @@ with tempfile.TemporaryDirectory() as _td:
     _base = _commit(["Containerfile", "bins/a", "tests/check.py", "CLAUDE.md", "README.md", "system_files/etc/x", "scripts/s", ".github/workflows/bins.yml"])
     for _name, _files, _want in (
         ("bins only", ["bins/a"], "true"), ("docs only", ["CLAUDE.md", "README.md"], "true"), ("tests only", ["tests/check.py", "tests/fixtures/f.conf"], "true"),
-        ("bins plus CLAUDE.md plus tests", ["bins/a", "bins/pcp/x", "CLAUDE.md", "tests/check.py"], "true"), ("bins workflow", [".github/workflows/bins.yml", ".github/workflows/builder.yml"], "true"),
+        ("bins plus CLAUDE.md plus tests", ["bins/a", "bins/pcp/x", "CLAUDE.md", "tests/check.py"], "true"), ("bins workflow", [".github/workflows/bins.yml"], "true"),
         ("docs plus system_files", ["CLAUDE.md", "system_files/etc/x"], "false"), ("docs plus Containerfile", ["README.md", "Containerfile"], "false"),
         ("scripts only", ["scripts/s"], "false"), ("build.yml", [".github/workflows/build.yml"], "false"), ("test.yml", [".github/workflows/test.yml"], "false"),
         ("require-testing-branch.yml", [".github/workflows/require-testing-branch.yml"], "false"), ("cosign.pub", ["cosign.pub"], "false"),
@@ -250,12 +250,11 @@ def _triggers(name):
     return _d.get("on", _d.get(True))
 
 
-for _wf in ("bins.yml", "builder.yml", "build.yml"):
+for _wf in ("bins.yml", "build.yml"):
     for _ev in ("pull_request", "pull_request_target"):
         if _ev in _triggers(_wf):
             fail(f"{_wf}: no {_ev} trigger (builds run on testing, not on dev branches)")
-for _wf, _paths in (("bins.yml", ["bins/**", ".github/workflows/bins.yml"]),
-                    ("builder.yml", ["builder/**", "bins/toolchain-packages.txt", ".github/workflows/builder.yml"])):
+for _wf, _paths in (("bins.yml", ["bins/**", ".github/workflows/bins.yml"]),):
     _on = _triggers(_wf)
     if sorted(_on["push"].get("paths", [])) != sorted(_paths):
         fail(f"{_wf}: push paths must be {_paths}, got {_on['push'].get('paths')}")
@@ -282,32 +281,28 @@ for _need in ("Build and push image", "Sign image"):
         fail(f"build.yml must keep the job name {_need!r} (the main ruleset requires it)")
 print("ok path filters")
 
-# builder.yml: the sign job sits behind build
-_bb = yaml.safe_load((root / ".github/workflows/builder.yml").read_text())["jobs"]
-_c = str(_bb["sign"].get("if", ""))
-if "!cancelled()" not in _c or "needs.build.result" not in _c:
-    fail(f"builder.yml: the sign job needs `!cancelled()` and `needs.build.result` in its `if`, got {_c!r}")
-else:
-    print("ok builder.yml sign condition")
-if not (root / "builder/Containerfile").is_file():
-    fail("builder/Containerfile is missing")
+# the Ubuntu builder is retired (Kevin, 2026-12-10): nothing of it may remain
+for _gone in ("builder", ".github/workflows/builder.yml", "bins/builder.env", "bins/toolchain-packages.txt", "bins/Containerfile", "bins/lib/fetch-source.sh"):
+    if (root / _gone).exists():
+        fail(f"{_gone} must not exist any more (the bins are built by BuildStream; the Ubuntu builder is retired)")
+_ref = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and p.name not in ("check.py", "CLAUDE.md")
+        and re.search(r"dakota-builder|builder\.env|toolchain-packages|BUILDER_BASE|bins/Containerfile\b(?!\.image)", p.read_text(errors="ignore"))]
+if _ref:
+    fail(f"the retired builder is still referenced in {_ref}")
 
-# bins/: the builder is pinned by digest, every component of components.tsv has a stage and a directory, scripts parse
-_benv = dict(l.split("=", 1) for l in (root / "bins/builder.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
-if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha256:[0-9a-f]{64}", _benv.get("BUILDER", "")):
-    fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
-_bcf = (root / "bins/Containerfile").read_text()
+# bins/: every component of components.tsv is built by BuildStream: element, post-processing script, upstream pin; one stack element; scripts parse
 _comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
-_bst_comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#") and l.split("\t")[1:2] == ["bst"]]
+_bst_comps = list(_comps)
 if not _comps:
     fail("bins/components.tsv lists no component")
+if any("\t" in l for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")):
+    fail("bins/components.tsv: one name per line, no builder column (every component is built by BuildStream)")
+_allbst = yaml.safe_load((root / "bins/bst/elements/all.bst").read_text())
+if _allbst.get("kind") != "stack" or sorted(_allbst.get("depends", [])) != sorted(f"{_c}.bst" for _c in _comps):
+    fail(f"bins/bst/elements/all.bst must be a stack depending on exactly the components of components.tsv {_comps}, got {_allbst}")
 for _c in _comps:
-    if _c in _bst_comps:
-        if not (root / "bins/bst/elements" / f"{_c}.bst").is_file() or not (root / "bins" / _c / "upstream.env").is_file() or re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M):
-            fail(f"bins: the BuildStream component {_c} needs bins/bst/elements/{_c}.bst and an upstream.env, and no Containerfile stage")
-        continue
-    if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
-        fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
+    if not (root / "bins/bst/elements" / f"{_c}.bst").is_file() or not (root / "bins" / _c / "upstream.env").is_file() or not os.access(root / "bins" / _c / "postprocess.sh", os.X_OK):
+        fail(f"bins: component {_c} needs bins/bst/elements/{_c}.bst, bins/{_c}/upstream.env and an executable bins/{_c}/postprocess.sh")
 _elements = {}
 for _c in _bst_comps:
     _elements[_c] = yaml.safe_load((root / "bins/bst/elements" / f"{_c}.bst").read_text())
@@ -321,7 +316,7 @@ for _c in _bst_comps:
 def _cmds(_el):
     return "\n".join(str(x) for k in ("configure-commands", "build-commands", "install-commands") for x in _el["config"].get(k, []))
 if "gamemode" not in _bst_comps:
-    fail("bins/components.tsv must list gamemode with the builder column `bst`")
+    fail("bins/components.tsv must list gamemode in bins/components.tsv")
 else:
     _ge = dict(l.split("=", 1) for l in (root / "bins/gamemode/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _ge.get("UPSTREAM_REPO") != "FeralInteractive/gamemode" or not re.fullmatch(r"[0-9a-f]{40}", _ge.get("UPSTREAM_COMMIT", "")) or not _ge.get("UPSTREAM_TAG"):
@@ -341,7 +336,7 @@ else:
     print("ok gamemode component:", _ge.get("UPSTREAM_TAG"), _ge.get("UPSTREAM_COMMIT", "")[:12])
 # fuse2: libfuse 2.9.9 shared libraries only (AppImages need libfuse.so.2; Dakota has libfuse3 and fusermount3 only), release tarball pinned by sha256
 if "fuse2" not in _bst_comps:
-    fail("bins/components.tsv must list fuse2 with the builder column `bst`")
+    fail("bins/components.tsv must list fuse2 in bins/components.tsv")
 else:
     _fe = dict(l.split("=", 1) for l in (root / "bins/fuse2/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _fe.get("UPSTREAM_REPO") != "libfuse/libfuse" or not re.fullmatch(r"[0-9a-f]{40}", _fe.get("UPSTREAM_COMMIT", "")) or not _fe.get("UPSTREAM_TAG", "").startswith("fuse-2."):
@@ -376,7 +371,7 @@ if not any(p.get("origin") == "pip" and "cargo" in p.get("sources", []) and "git
     fail("bins/bst/project.conf: the pip plugin entry must provide the git and cargo sources")
 for _c in ("scx", "extest"):
     if _c not in _bst_comps:
-        fail(f"bins/components.tsv must list {_c} with the builder column `bst`")
+        fail(f"bins/components.tsv must list {_c} in bins/components.tsv")
         continue
     _rel = _elements[_c]
     _ru = dict(l.split("=", 1) for l in (root / "bins" / _c / "upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
@@ -409,12 +404,12 @@ print("ok rust components: cargo source after git, offline build, schedulers lis
 # pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
 # allow-list in allow.txt, nothing below /var shipped
 if "pcp" not in _comps or "pcp" not in _bst_comps:
-    fail("bins/components.tsv must list pcp with the builder column `bst`")
+    fail("bins/components.tsv must list pcp in bins/components.tsv")
 else:
     _pe = dict(l.split("=", 1) for l in (root / "bins/pcp/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _pe.get("UPSTREAM_REPO") != "performancecopilot/pcp" or not re.fullmatch(r"7\.\d+\.\d+", _pe.get("UPSTREAM_TAG", "")) or not re.fullmatch(r"[0-9a-f]{40}", _pe.get("UPSTREAM_COMMIT", "")):
         fail(f"bins/pcp/upstream.env: expected performancecopilot/pcp, a 7.x.y tag and a 40-hex commit, got {_pe}")
-    if (root / "bins/pcp/build.sh").exists() or re.search(r"AS pcp$", _bcf, re.M):
+    if (root / "bins/pcp/build.sh").exists():
         fail("bins/pcp: the Ubuntu recipe (build.sh, Containerfile stage) is replaced by BuildStream, not kept next to it")
     _pj = (root / "bins/bst/project.conf").read_text()
     _pjy = yaml.safe_load(_pj)
@@ -449,7 +444,7 @@ else:
     if "inih-LICENSE" in _pp or "./configure" in _pp:
         fail("bins/pcp/postprocess.sh: no configure here (BuildStream builds), and no inih license (the system inih is linked, not vendored)")
     _lb = (root / "bins/bst/local-build.sh").read_text()
-    for _need in ("--privileged --device /dev/fuse", "bst --no-interactive build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
+    for _need in ("--privileged --device /dev/fuse", "bst --no-interactive --on-error continue build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
         if _need not in _lb:
             fail(f"bins/bst/local-build.sh lacks {_need}")
     _kinds = []
@@ -476,8 +471,15 @@ else:
         fail("bins.yml: every ldd loop must end ldd with `|| true` (ldd exits 1 on a non-ELF file and set -e would abort the step before the `not found` grep)")
     if not any("head -c4" in _lp and "grep -q ELF" in _lp for _lp in _ldd_loops if "pmdas" not in _lp) and not any("grep -q ELF" in _lp for _lp in _ldd_loops):
         fail("bins.yml: the pcp ldd loop must skip non-ELF files (the pmdas directories hold data files)")
-    if "bins/bst/local-build.sh" not in _bw or "matrix.kind == 'bst'" not in _bw or "matrix.kind != 'bst'" not in _bw:
-        fail("bins.yml: the build job must run bins/bst/local-build.sh for the bst component and podman build for the others")
+    _bjobs = yaml.safe_load(_bw)["jobs"]
+    if "strategy" in _bjobs["build"] or "matrix" in _bw or "--target" in _bw or re.search(r"dakota-builder|builder\.env|bins/Containerfile\b(?!\.image)", _bw):
+        fail("bins.yml: ONE build job (no matrix, no podman build, no builder): bst build of the stack element for all components in one session")
+    _bbs = "\n".join(str(st.get("run", "")) for st in _bjobs["build"]["steps"])
+    if 'bins/bst/local-build.sh all' not in _bbs or "bins-trees" not in _bw:
+        fail("bins.yml: the build job must run bins/bst/local-build.sh all and upload one artifact bins-trees")
+    for _v in ('cosign verify --key bins/dakota-bins.pub "${IMAGE}@${DIGEST}"', 'cosign verify --key bins/dakota-bins.pub "${IMAGE}:testing"', 'cosign verify --key bins/dakota-bins.pub "${IMAGE}:latest"'):
+        if f"scripts/retry-verify.sh {_v}" not in _bw:
+            fail(f"bins.yml: the verify after a write must go through scripts/retry-verify.sh: {_v}")
     _cp = root / "bins/pcp/check-conf-progs.sh"
     _good = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-ok.conf")], capture_output=True, text=True)
     _bad = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-bad.conf")], capture_output=True, text=True)
@@ -490,21 +492,6 @@ for _f in sorted((root / "bins").rglob("*.sh")):
         fail(f"bash -n {_f.relative_to(root)}: {_r.stderr.strip()}")
 if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
     fail("bins/dakota-bins.pub is not a public key")
-if not re.fullmatch(r"docker\.io/library/ubuntu:26\.04@sha256:[0-9a-f]{64}", dict(l.split("=", 1) for l in (root / "builder/base.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l)).get("BUILDER_BASE", "")):
-    fail("builder/base.env: BUILDER_BASE must be docker.io/library/ubuntu:26.04 pinned by index digest")
-if "apt-get" in _bcf:
-    fail("bins/Containerfile: the toolchain stage must not install packages (they are baked into dakota-builder)")
-for _wf in ("bins.yml", "test.yml"):
-    if "cosign verify --key bins/dakota-bins.pub" not in (root / ".github/workflows" / _wf).read_text() or "dakota-builder@" not in (root / ".github/workflows" / _wf).read_text():
-        fail(f"{_wf}: the BUILDER digest must be verified with bins/dakota-bins.pub")
-_pk = [l.strip() for l in (root / "bins/toolchain-packages.txt").read_text().splitlines() if l.strip() and not l.startswith("#")]
-for _need in ("clang-22", "libbpf-dev", "rustc", "cargo",
-              # the pcp component (Performance Co-Pilot): bison/flex for libpcp's grammars, ps and gawk whose paths pcp.conf records, readline, OpenSSL, SASL, liblzma, systemd-analyze
-              "bison", "flex", "gawk", "procps", "libreadline-dev", "libncurses-dev", "libssl-dev", "libsasl2-dev", "liblzma-dev", "systemd", "zlib1g-dev", "libsystemd-dev", "pkg-config"):
-    if _need not in _pk:
-        fail(f"bins/toolchain-packages.txt lacks {_need}")
-if re.search(r"flatpak|LLVM_URL", _bcf):
-    fail("bins/Containerfile: no flatpak or LLVM tarball any more (Ubuntu builder)")
 print("ok bins:", _comps)
 
 # scripts compile
