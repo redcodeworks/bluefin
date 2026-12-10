@@ -97,6 +97,18 @@ opt usr/libexec/pcp/pmdas/pmimport/*
 opt usr/libexec/pcp/pmdas/systemd/*
 opt usr/libexec/pcp/pmdas/btrfs/*
 
+# the Python 3 bindings (Dakota's python is 3.14: the version is in the paths on purpose, a python bump must fail this build and be looked at). Only the `pcp` package and the C extension
+# modules; the Python tools (pmrep, pmpython, pcp2*, the Python PMDAs) are not listed, and postprocess.sh fails when a shipped file is a python script.
+req usr/lib/python3.14/site-packages/pcp/pmapi.py
+req usr/lib/python3.14/site-packages/pcp/__init__.py
+req usr/lib/python3.14/site-packages/cpmapi.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/pcp/*
+opt usr/lib/python3.14/site-packages/cpmda.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/cpmgui.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/cpmi.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/cmmv.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/pcp-*.egg-info/*
+
 # systemd and tmpfiles.d files PCP installs itself
 req usr/lib/systemd/system/pmcd.service
 req usr/lib/systemd/system/pmlogger.service

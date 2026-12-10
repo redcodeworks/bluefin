@@ -2,6 +2,9 @@ kind: manual
 
 # Performance Co-Pilot 7.2.3, C-only core, built on Dakota's freedesktop-sdk (see bins/bst/project.conf). The output is the raw install tree; bins/pcp/postprocess.sh picks the
 # shipped files with bins/pcp/allow.txt. The switches match what bins/pcp used on Ubuntu, except that secure sockets are ON and inih is the system one: here every library is Dakota's own.
+# Python 3 bindings (2026-12-10): Cockpit's metrics bridge (and any libpcp Python use) imports cpmapi and pcp.pmapi from the HOST's python3, so the modules must match Dakota's python minor version
+# (3.14 today: the extension suffix is cpython-314-x86_64-linux-gnu, tests/check.py and allow.txt name 3.14, so a python bump breaks the build loudly). The Python TOOLS (pmrep, pmpython, pcp2*, the
+# Python PMDAs) are not shipped.
 # Layout: PCP's install-sh refuses real files below /var; with DIST_ROOT, NO_CHOWN, DIST_TMPFILES and DIST_MANIFEST it puts them under /usr and /etc and records the /var symlinks
 # as tmpfiles lines. The record (and the license files, which are source files and so not otherwise in the artifact) is copied into the install root under
 # usr/share/dakota-bins/pcp-record/ for the post-processing.
@@ -12,6 +15,8 @@ build-depends:
 - dakota.bst:freedesktop-sdk.bst:components/flex.bst
 - dakota.bst:freedesktop-sdk.bst:components/which.bst
 - dakota.bst:freedesktop-sdk.bst:components/pkg-config.bst
+# the Python 3 bindings (src/python/setup.py: the `pcp` package and the C extension modules cpmapi, cpmda, cpmgui, cpmi, cmmv): setuptools builds and installs them with Dakota's own python3
+- dakota.bst:freedesktop-sdk.bst:components/python3-setuptools.bst
 
 depends:
 - dakota.bst:freedesktop-sdk.bst:public-stacks/runtime-minimal.bst
@@ -20,6 +25,7 @@ depends:
 - dakota.bst:freedesktop-sdk.bst:components/inih.bst
 - dakota.bst:freedesktop-sdk.bst:components/xz.bst
 - dakota.bst:freedesktop-sdk.bst:components/zlib.bst
+- dakota.bst:freedesktop-sdk.bst:components/python3.bst
 - dakota.bst:freedesktop-sdk.bst:components/systemd-libs.bst
 
 config:
@@ -29,7 +35,7 @@ config:
     ./configure --prefix=/usr --libexecdir=/usr/libexec --sysconfdir=/etc --localstatedir=/var --libdir=/usr/lib/x86_64-linux-gnu --with-sysconfigdir=/etc/default \
       SED=/usr/bin/sed ECHO=/usr/bin/echo \
       --with-systemd=yes --with-secure-sockets=yes --with-transparent-decompression=yes \
-      --with-python3=no --with-perl=no --with-qt=no --with-qt3d=no --with-selinux=no --with-dstat-symlink=no --with-static-probes=no \
+      --with-python3=yes --with-perl=no --with-qt=no --with-qt3d=no --with-selinux=no --with-dstat-symlink=no --with-static-probes=no \
       --with-infiniband=no --with-perfevent=no --with-pmdagfs2=no --with-pmdastatsd=no --with-pmdabpf=no --with-pmdabpftrace=no \
       --with-pmdamongodb=no --with-pmdamysql=no --with-pmdanutcracker=no --with-pmdasnmp=no
 
