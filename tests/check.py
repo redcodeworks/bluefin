@@ -164,6 +164,45 @@ else:
     if re.search(r"--enable-util|--enable-example|chmod\s+[0-7]*[4-7][0-7]{3}|chmod\s+\S*u\+s", _fb):
         fail("bins/fuse2/build.sh must not build the helpers or set a setuid bit")
     print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
+# pcp: Performance Co-Pilot 7.2.3, C-only core, pinned by tag AND commit (the release has no source tarball), allow-list in allow.txt, nothing below /var shipped
+if "pcp" not in _comps:
+    fail("bins/components.tsv must list pcp")
+else:
+    _pe = dict(l.split("=", 1) for l in (root / "bins/pcp/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
+    if _pe.get("UPSTREAM_REPO") != "performancecopilot/pcp" or not re.fullmatch(r"7\.\d+\.\d+", _pe.get("UPSTREAM_TAG", "")) or not re.fullmatch(r"[0-9a-f]{40}", _pe.get("UPSTREAM_COMMIT", "")):
+        fail(f"bins/pcp/upstream.env: expected performancecopilot/pcp, a 7.x.y tag and a 40-hex commit, got {_pe}")
+    if not re.search(r"^FROM toolchain AS pcp$", _bcf, re.M) or "fetch-source.sh /binaries/pcp/upstream.env" not in _bcf:
+        fail("bins/Containerfile: the pcp stage must be FROM toolchain and fetch the pinned commit")
+    _pb = (root / "bins/pcp/build.sh").read_text()
+    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no",
+                  "--with-systemd=yes", "MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/"):
+        if _need not in _pb:
+            fail(f"bins/pcp/build.sh lacks {_need}")
+    _kinds = []
+    for _l in (root / "bins/pcp/allow.txt").read_text().splitlines():
+        _l = _l.split("#", 1)[0].strip()
+        if not _l:
+            continue
+        _kp = _l.split()
+        if len(_kp) != 2 or _kp[0] not in ("req", "opt", "no") or _kp[1].startswith(("var/", "/")):
+            fail(f"bins/pcp/allow.txt: bad line {_l!r} (kind req|opt|no, a relative pattern, nothing below var/)")
+        _kinds.append(tuple(_kp))
+    for _need in ("usr/lib/x86_64-linux-gnu/libpcp.so.4", "usr/libexec/pcp/bin/pmcd", "usr/libexec/pcp/bin/pmlogger", "usr/bin/pminfo", "usr/lib/systemd/system/pmcd.service",
+                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf"):
+        if ("req", _need) not in _kinds:
+            fail(f"bins/pcp/allow.txt must require {_need}")
+    for _unwanted in ("pmie", "pmproxy"):
+        if ("no", f"*/{_unwanted}*") not in _kinds:
+            fail(f"bins/pcp/allow.txt must exclude {_unwanted}")
+    _bw = (root / ".github/workflows/bins.yml").read_text()
+    if "check-conf-progs.sh" not in _bw or "LD_LIBRARY_PATH" not in _bw or "/t/pcp/root" not in _bw:
+        fail("bins.yml: the assemble job must ldd the pcp files, check the pcp.conf programs and run pminfo in dakota:stable")
+    _cp = root / "bins/pcp/check-conf-progs.sh"
+    _good = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-ok.conf")], capture_output=True, text=True)
+    _bad = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-bad.conf")], capture_output=True, text=True)
+    if _good.returncode != 0 or _bad.returncode == 0 or "PCP_WHICH_PROG" not in _bad.stdout:
+        fail(f"bins/pcp/check-conf-progs.sh: expected pass on pcp-conf-ok.conf and a PCP_WHICH_PROG failure on pcp-conf-bad.conf, got {_good.returncode}/{_bad.returncode} {_bad.stdout!r}")
+    print("ok pcp component:", _pe.get("UPSTREAM_TAG"), _pe.get("UPSTREAM_COMMIT", "")[:12], f"{len(_kinds)} allow-list lines")
 for _f in sorted((root / "bins").rglob("*.sh")):
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:

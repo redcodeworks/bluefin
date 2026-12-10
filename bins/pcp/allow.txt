@@ -1,0 +1,121 @@
+# The allow-list of the pcp component: `<kind> <pattern>`, one per line, `#` comments. Patterns are bash [[ == ]] patterns on paths relative to the install root (`*` also matches `/`).
+#   req  the build fails unless something matches (a file the image cannot do without)
+#   opt  shipped when present
+#   no   never shipped, checked before req/opt (the pmie, pmproxy, pmfind, pmsnap, pmsearch and pmseries pieces)
+# A file that matches no req/opt line is not shipped (the build prints the list). Nothing below var/ is ever shipped: PCP's own install-sh puts every real file under
+# /usr/libexec/pcp and /etc/pcp and only symlinks under /var/lib/pcp; build.sh turns those links into a tmpfiles.d file.
+no */pmie*
+no */pmproxy*
+no */pmfind*
+no */pmsnap*
+no */pmsearch*
+no */pmseries*
+no */pmmgr*
+
+# libraries (soname = file name; the dev symlinks, headers, pkg-config files and static libraries are not shipped)
+req usr/lib/x86_64-linux-gnu/libpcp.so.4
+req usr/lib/x86_64-linux-gnu/libpcp_pmda.so.3
+opt usr/lib/x86_64-linux-gnu/libpcp_mmv.so.1
+opt usr/lib/x86_64-linux-gnu/libpcp_archive.so.1
+opt usr/lib/x86_64-linux-gnu/libpcp_import.so.2
+opt usr/lib/x86_64-linux-gnu/libpcp_gui.so.2
+opt usr/lib/x86_64-linux-gnu/libpcp_trace.so.2
+
+# command line tools
+req usr/bin/pminfo
+req usr/bin/pmval
+req usr/bin/pmstat
+req usr/bin/pmprobe
+req usr/bin/pmlogextract
+req usr/bin/pmlogsummary
+req usr/bin/pmlogdump
+opt usr/bin/pmdumplog
+opt usr/bin/pmevent
+opt usr/bin/pmstore
+opt usr/bin/pmlc
+opt usr/bin/dbpmda
+opt usr/bin/pmdumptext
+opt usr/bin/pmlogconf
+opt usr/bin/pmrepconf
+opt usr/bin/pmlogcheck
+opt usr/bin/pmlogreduce
+opt usr/bin/pmlogrewrite
+opt usr/bin/pmlogcompress
+opt usr/bin/pmlogdecompress
+opt usr/bin/pmlogmv
+opt usr/bin/pmlogcp
+opt usr/bin/pmlogls
+opt usr/bin/pmlogbasename
+opt usr/bin/pmloglabel
+opt usr/bin/pmlogsize
+opt usr/bin/pmlogpaste
+opt usr/bin/pmlogpush
+opt usr/bin/pmlogredact
+opt usr/bin/pmdate
+opt usr/bin/pmerr
+opt usr/bin/pmdbg
+opt usr/bin/pmjson
+opt usr/bin/pmgenmap
+opt usr/bin/pmdiff
+opt usr/bin/pmafm
+opt usr/bin/pcp
+
+# daemons and administration (PCP_BINADM_DIR, PCP_RC_DIR, PCP_SERVICES_DIR, PCP_LIBADM_DIR)
+req usr/libexec/pcp/bin/pmcd
+req usr/libexec/pcp/bin/pmlogger
+req usr/libexec/pcp/bin/pmcd_wait
+req usr/libexec/pcp/bin/pmlogger_check
+req usr/libexec/pcp/bin/pmlogger_daily
+req usr/libexec/pcp/lib/pmcd
+req usr/libexec/pcp/services/pmlogger
+opt usr/libexec/pcp/bin/*
+opt usr/libexec/pcp/lib/*
+opt usr/libexec/pcp/services/*
+opt usr/libexec/pcp/pmns/*
+opt usr/share/pcp/lib/*
+
+# the PMDAs that are plain C (the default pmcd.conf names root, pmcd, linux, proc, xfs, jbd2, cifs, mmv, kvm, pmimport; systemd and btrfs are installed with ./Install)
+req usr/libexec/pcp/pmdas/linux/pmda_linux.so
+req usr/libexec/pcp/pmdas/proc/pmda_proc.so
+req usr/libexec/pcp/pmdas/pmcd/pmda_pmcd.so
+req usr/libexec/pcp/pmdas/root/pmdaroot
+opt usr/libexec/pcp/pmdas/root/*
+opt usr/libexec/pcp/pmdas/pmcd/*
+opt usr/libexec/pcp/pmdas/linux/*
+opt usr/libexec/pcp/pmdas/proc/*
+opt usr/libexec/pcp/pmdas/xfs/*
+opt usr/libexec/pcp/pmdas/jbd2/*
+opt usr/libexec/pcp/pmdas/cifs/*
+opt usr/libexec/pcp/pmdas/mmv/*
+opt usr/libexec/pcp/pmdas/kvm/*
+opt usr/libexec/pcp/pmdas/pmimport/*
+opt usr/libexec/pcp/pmdas/systemd/*
+opt usr/libexec/pcp/pmdas/btrfs/*
+
+# systemd and tmpfiles.d files PCP installs itself
+req usr/lib/systemd/system/pmcd.service
+req usr/lib/systemd/system/pmlogger.service
+req usr/lib/systemd/system/pmlogger_check.service
+req usr/lib/systemd/system/pmlogger_check.timer
+req usr/lib/systemd/system/pmlogger_daily.service
+req usr/lib/systemd/system/pmlogger_daily.timer
+opt usr/lib/systemd/system/pmlogger_farm.service
+opt usr/lib/systemd/system/pmlogger_farm_check.service
+opt usr/lib/systemd/system/pmlogger_farm_check.timer
+opt usr/lib/systemd/system/pmlogger_daily_report.service
+opt usr/lib/systemd/system/pmlogger_daily_report.timer
+opt usr/lib/tmpfiles.d/pcp-reboot-init.conf
+opt usr/lib/tmpfiles.d/libpcp_import.conf
+
+# configuration (real files below /etc; libpcp reads /etc/pcp.conf, a fixed path)
+req etc/pcp.conf
+req etc/pcp.env
+req etc/pcp/pmcd/pmcd.conf
+req etc/pcp/pmcd/pmcd.options
+req etc/pcp/pmlogger/control
+opt etc/pcp/*
+opt etc/default/pmcd
+opt etc/default/pmlogger
+opt etc/default/pmlogger_farm
+opt etc/default/pmlogger_timers
+opt etc/sasl2/pmcd.conf

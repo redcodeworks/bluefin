@@ -38,3 +38,10 @@ COPY lib /binaries/lib
 COPY fuse2 /binaries/fuse2
 RUN /binaries/fuse2/fetch-tarball.sh /binaries/fuse2/tarball.env /src
 RUN STAGE_SH=/binaries/lib/stage.sh /binaries/fuse2/build.sh /binaries/fuse2/upstream.env /src /out
+
+# ---- pcp (Performance Co-Pilot 7.2.3, C-only core; no source tarball is published, so the tag is pinned by commit like scx; the committed configure script needs no autotools)
+FROM toolchain AS pcp
+COPY lib /binaries/lib
+COPY pcp /binaries/pcp
+RUN /binaries/lib/fetch-source.sh /binaries/pcp/upstream.env /src
+RUN STAGE_SH=/binaries/lib/stage.sh /binaries/pcp/build.sh /binaries/pcp/upstream.env /src /out
