@@ -212,6 +212,9 @@ else:
     if (root / "bins/pcp/build.sh").exists() or re.search(r"AS pcp$", _bcf, re.M):
         fail("bins/pcp: the Ubuntu recipe (build.sh, Containerfile stage) is replaced by BuildStream, not kept next to it")
     _pj = (root / "bins/bst/project.conf").read_text()
+    _pjy = yaml.safe_load(_pj)
+    if {"origin": "pip", "package-name": "buildstream-plugins", "sources": ["git"]} not in _pjy.get("plugins", []):
+        fail("bins/bst/project.conf: the git source plugin must come from the pip package buildstream-plugins (a junction origin cannot load the source of the junction itself)")
     for _need in ("min-version: 2.5", "github: https://github.com/", "https://gbm.gnome.org:11003", "https://cache.projectbluefin.io:11001"):
         if _need not in _pj:
             fail(f"bins/bst/project.conf lacks {_need}")
@@ -263,6 +266,11 @@ else:
     _bw = (root / ".github/workflows/bins.yml").read_text()
     if "check-conf-progs.sh" not in _bw or "LD_LIBRARY_PATH" not in _bw or "/t/pcp/root" not in _bw:
         fail("bins.yml: the assemble job must ldd the pcp files, check the pcp.conf programs and run pminfo in dakota:stable")
+    _ldd_loops = re.findall(r"for f in [^;]*; do (.*?); done\"\)", _bw)
+    if len(_ldd_loops) < 2 or any("ldd" in _lp and "|| true" not in _lp for _lp in _ldd_loops):
+        fail("bins.yml: every ldd loop must end ldd with `|| true` (ldd exits 1 on a non-ELF file and set -e would abort the step before the `not found` grep)")
+    if not any("head -c4" in _lp and "grep -q ELF" in _lp for _lp in _ldd_loops if "pmdas" not in _lp) and not any("grep -q ELF" in _lp for _lp in _ldd_loops):
+        fail("bins.yml: the pcp ldd loop must skip non-ELF files (the pmdas directories hold data files)")
     if "bins/bst/local-build.sh" not in _bw or "matrix.kind == 'bst'" not in _bw or "matrix.kind != 'bst'" not in _bw:
         fail("bins.yml: the build job must run bins/bst/local-build.sh for the bst component and podman build for the others")
     _cp = root / "bins/pcp/check-conf-progs.sh"

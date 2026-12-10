@@ -203,12 +203,13 @@ jobs:
           # built on Ubuntu glibc 2.43, run on Dakota: every shared library must exist there. A BPF load is not possible in a container: not tried.
           podman pull ghcr.io/projectbluefin/dakota:stable
           files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* gamemode/root/usr/bin/gamemoded gamemode/root/usr/libexec/* fuse2/root/usr/lib/x86_64-linux-gnu/*.so.*.* | tr '\n' ' ')"
-          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f; done")
+          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f || true; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a binary needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
-          # pcp: its PMDAs and tools find libpcp next to them, so the library directory of the tree goes on LD_LIBRARY_PATH (the image has it on the system path); scripts are not ELF and print "not a dynamic executable"
+          # the loop only ldd's ELF files and never lets ldd's exit status end it (ldd exits 1 on a data file such as help.dir, and `set -e` would abort the step before the grep below);
+          # the `not found` grep is the failing condition. pcp: its PMDAs and tools find libpcp next to them, so the library directory of the tree goes on LD_LIBRARY_PATH (the image has it on the system path); scripts are not ELF and print "not a dynamic executable"
           pcplib=/t/pcp/root/usr/lib/x86_64-linux-gnu
-          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" -e LD_LIBRARY_PATH="${pcplib}" ghcr.io/projectbluefin/dakota:stable sh -c "for f in /t/pcp/root/usr/bin/* /t/pcp/root/usr/libexec/pcp/bin/* ${pcplib}/*.so.* /t/pcp/root/usr/libexec/pcp/pmdas/*/*; do [ -f \$f ] || continue; echo \"== \$f\"; ldd \$f; done")
+          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" -e LD_LIBRARY_PATH="${pcplib}" ghcr.io/projectbluefin/dakota:stable sh -c "for f in /t/pcp/root/usr/bin/* /t/pcp/root/usr/libexec/pcp/bin/* ${pcplib}/*.so.* /t/pcp/root/usr/libexec/pcp/pmdas/*/*; do [ -f \$f ] || continue; head -c4 \$f | grep -q ELF || continue; echo \"== \$f\"; ldd \$f || true; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a pcp file needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
           # the programs the staged pcp.conf names must exist on Dakota, and the library must start and read that conf
