@@ -8,3 +8,4 @@ depends:
 - gamemode.bst
 - fuse2.bst
 - pcp.bst
+- niri.bst
