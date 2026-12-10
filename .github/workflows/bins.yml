@@ -99,8 +99,9 @@ jobs:
       # the prebuilt freedesktop-sdk artifacts of Dakota's public caches once, compiles only our components (scx is the long one), then each component is checked out and post-processed
       # on the host. `--on-error continue` makes bst build everything it can and name every failed element. Same script as the local replay. sudo podman, like Dakota's own CI.
       # CACHE (Kevin, 2026-12-10): only BuildStream's `sources/` directory (the git clones and tarballs of the junction and element sources, about 0.7 GB) is cached, restored before and saved after the build
-      # (also when the build failed, so what was fetched is kept). The artifacts are NOT cached: their content store is about 9.5 GB for one populated cache, close to the 10 GB repository cache limit, and
-      # they come from Dakota's public artifact caches, which answered while the git hosts did not. Only the build job touches the cache; PRs build nothing; the signing jobs never restore it.
+      # (also when the build failed, so what was fetched is kept). The artifacts are NOT cached (measured 2026-12-10, see CLAUDE.md "BuildStream source cache in CI"): the pulled artifact trees are
+      # about 8.4 GB (llvm 3.9, gcc 1.8, cmake 0.7, rust 0.4), about 4 GB even in zstd, over the 3 GB a slim entry may take, and a run only saves the roughly one minute of pulls from Dakota's public
+      # artifact caches, which are reliable; the compiles (pcp, scx) dominate. Only the build job touches the cache; PRs build nothing; the signing jobs never restore it.
       - name: Restore the BuildStream source cache
         id: bstcache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
