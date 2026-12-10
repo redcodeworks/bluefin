@@ -64,6 +64,7 @@ sources:
   ref: e7b3a219617472cf78880ac424714e52c932db61
 # must stay AFTER the source that stages Cargo.lock
 - kind: cargo
+  url: crates:crates
   ref:
   - name: addr2line
     version: 0.25.1

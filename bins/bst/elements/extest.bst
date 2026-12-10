@@ -34,6 +34,7 @@ sources:
   ref: cb77cd4f80f83393a24bae17dd975e14fa6eb1b2
 # must stay AFTER the source that stages Cargo.lock
 - kind: cargo
+  url: crates:crates
   ref:
   - name: autocfg
     version: 1.5.0
