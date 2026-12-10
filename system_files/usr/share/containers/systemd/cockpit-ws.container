@@ -1,0 +1,25 @@
+# Cockpit web service as a system Quadlet, the way uCore ships it (ublue-os/ucore, system_files/minimal/usr/share/containers/systemd/cockpit-ws.container).
+# The ONE Quadlet this repo ships (Kevin, 2026-12-10): host administration, not the data stack. NOT enabled by default: `ujust cockpit enable`.
+# SECURITY: privileged, the host root mounted at /host and --pid host: a login here is a root-equivalent console on the machine.
+# The image is pinned by digest (the tag is for humans). There is no AutoUpdate on purpose: auto-update cannot move a digest pin.
+# Bump the digest through a pull request (see CLAUDE.md, section Cockpit web service).
+[Unit]
+Description=Cockpit web service container
+After=network-online.target
+Wants=network-online.target
+PartOf=cockpit.service
+
+[Container]
+Image=quay.io/cockpit/ws:latest@sha256:b449e1c6031d6f51b5404f2064e02f93c50cf9faf76329519b39197511ac0bcc
+ContainerName=ws
+Environment=NAME=ws
+Volume=/:/host
+PodmanArgs=--pid host --privileged
+Exec=/container/label-run
+
+[Service]
+Restart=always
+# Cockpit exits with 128 + SIGTERM when Podman stops the container.
+SuccessExitStatus=143
+# the first start pulls the image
+TimeoutStartSec=900

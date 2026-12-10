@@ -1,0 +1,14 @@
+# Switch for the Cockpit web service Quadlet (cockpit-ws.container): `systemctl enable --now cockpit.service` or `ujust cockpit enable`.
+# Shipped disabled. Same wrapper as uCore's, but wanted by multi-user.target (a system service; default.target would pull it in the same way).
+[Unit]
+Description=Cockpit container
+Wants=cockpit-ws.service
+After=cockpit-ws.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/true
+
+[Install]
+WantedBy=multi-user.target
