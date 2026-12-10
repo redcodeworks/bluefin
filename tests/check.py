@@ -71,7 +71,7 @@ else:
         ("only a push to testing may skip", '[ "${EVENT}" != push ] || [ "${REF}" != refs/heads/testing ]' in _rr),
         ("build on a new branch or missing before", "^0+$" in _rr and "git cat-file -e" in _rr),
         ("the whole pushed range diffed", 'git diff --name-only "${BEFORE}" "${SHA}"' in _rr),
-        ("the bins/builder file set and nothing else", "^(bins/|builder/|\\.github/workflows/(bins|builder)\\.yml$)" in _rr),
+        ("the allow-list of files that cannot change the image, and nothing else", "^(bins/|builder/|tests/|CLAUDE\\.md$|README\\.md$|\\.github/workflows/(bins|builder)\\.yml$)" in _rr),
         ("build when the range changes no file", "changes no file" in _rr),
     ):
         if not _ok:
@@ -85,6 +85,63 @@ if _jobs["build"].get("name") != "Build and push image" or _jobs["sign"].get("na
 for _ev in ("schedule", "workflow_dispatch"):
     if _ev not in _bon:
         fail(f"build.yml: the {_ev} trigger must stay (always builds)")
+# nothing that can change the image may be in the skip allow-list: no COPY/ADD or bind mount of docs or tests, and the build and sign jobs do not run the tests
+_cfsrc = (root / "Containerfile").read_text()
+for _l in _cfsrc.splitlines():
+    if re.match(r"\s*(COPY|ADD)\b", _l) and "--from" not in _l and re.search(r"(^|\s)(\.|tests/?|CLAUDE\.md|README\.md|bins/?|builder/?)(\s|$)", _l.split(None, 1)[1]):
+        fail(f"Containerfile: {_l.strip()!r} copies a path the image-skip allow-list treats as irrelevant")
+for _j in ("build", "sign"):
+    if re.search(r"tests/|check\.py|CLAUDE\.md|README\.md", str(_jobs[_j])):
+        fail(f"build.yml: job {_j} uses tests/, CLAUDE.md or README.md, which the image-skip allow-list treats as irrelevant")
+# run the real `range` step on a scratch repository: what skips and what builds
+with tempfile.TemporaryDirectory() as _td:
+    _g = lambda *a: subprocess.run(["git", "-C", _td, "-c", "user.email=t@t", "-c", "user.name=t", *a], capture_output=True, text=True, check=True).stdout.strip()
+    _g("init", "-q")
+    _sf = pathlib.Path(tempfile.mkdtemp()) / "range.sh"
+    _sf.write_text(_rr)
+
+    def _commit(files):
+        for _n in files:
+            _fp = pathlib.Path(_td) / _n
+            _fp.parent.mkdir(parents=True, exist_ok=True)
+            _fp.write_text(_fp.read_text() + "x" if _fp.exists() else "x")
+        _g("add", "-A")
+        _g("commit", "-q", "-m", "c")
+        return _g("rev-parse", "HEAD")
+
+    def _decide(before, sha, event="push", ref="refs/heads/testing"):
+        _o = pathlib.Path(tempfile.mkdtemp()) / "out"
+        _o.write_text("")
+        subprocess.run(["bash", str(_sf)], cwd=_td, capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(_o), "GITHUB_STEP_SUMMARY": "/dev/null", "EVENT": event, "REF": ref, "BEFORE": before, "SHA": sha})
+        return [l for l in _o.read_text().split() if l.startswith("bins_only=")][-1]
+
+    _base = _commit(["Containerfile", "bins/a", "tests/check.py", "CLAUDE.md", "README.md", "system_files/etc/x", "scripts/s", ".github/workflows/bins.yml"])
+    for _name, _files, _want in (
+        ("bins only", ["bins/a"], "true"), ("docs only", ["CLAUDE.md", "README.md"], "true"), ("tests only", ["tests/check.py", "tests/fixtures/f.conf"], "true"),
+        ("bins plus CLAUDE.md plus tests", ["bins/a", "bins/pcp/x", "CLAUDE.md", "tests/check.py"], "true"), ("bins workflow", [".github/workflows/bins.yml", ".github/workflows/builder.yml"], "true"),
+        ("docs plus system_files", ["CLAUDE.md", "system_files/etc/x"], "false"), ("docs plus Containerfile", ["README.md", "Containerfile"], "false"),
+        ("scripts only", ["scripts/s"], "false"), ("build.yml", [".github/workflows/build.yml"], "false"), ("test.yml", [".github/workflows/test.yml"], "false"),
+        ("require-testing-branch.yml", [".github/workflows/require-testing-branch.yml"], "false"), ("cosign.pub", ["cosign.pub"], "false"),
+        ("a new unknown file", ["docs/new.md"], "false"), ("a look-alike CLAUDE.md.bak", ["CLAUDE.md.bak"], "false"), ("a look-alike tests-extra/", ["tests-extra/a"], "false"),
+    ):
+        _head = _commit(_files)
+        _got = _decide(_base, _head)
+        if _got != f"bins_only={_want}":
+            fail(f"build.yml range step: {_name} gave {_got}, expected bins_only={_want}")
+        _base = _head
+    # a merge-style range of two commits (docs, then an image file) builds, the same two in the other order too
+    _b0 = _base
+    _commit(["CLAUDE.md"]); _h2 = _commit(["system_files/etc/x"])
+    if _decide(_b0, _h2) != "bins_only=false":
+        fail("build.yml range step: a range with an image file in an earlier or later commit must build")
+    _h3 = _commit(["tests/check.py"])
+    for _case, _args in (("all-zero before", ("0" * 40, _h3)), ("garbage before", ("nonsense", _h3)), ("empty diff", (_h3, _h3)),
+                         ("schedule", (_h3, _h3, "schedule", "refs/heads/main")), ("dispatch", (_b0, _h3, "workflow_dispatch", "refs/heads/testing")),
+                         ("push to main", (_b0, _h3, "push", "refs/heads/main"))):
+        if _decide(*_args) != "bins_only=false":
+            fail(f"build.yml range step: {_case} must build")
+    print("ok range step on a scratch repository: skip and build cases")
 print("ok bins-only skip: push trigger unfiltered, job-level if, check names unchanged")
 
 # bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
