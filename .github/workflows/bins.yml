@@ -1,6 +1,6 @@
 name: Dakota binaries image
-# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx, extest, gamemode, fuse2 and pcp, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
-# plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
+# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx, extest, gamemode and fuse2 built on Ubuntu 26.04, pcp built with BuildStream on Dakota's own runtime), a files-only image the main image will consume by digest.
+# plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target, or bins/bst/local-build.sh for the component marked `bst` in components.tsv,
 #   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, runs it against dakota:stable, pushes on testing. sign: signs the digest, then moves
 #   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
 # No builds on dev branches (Kevin, 2026-12-09): no pull_request trigger; the build runs on `testing`. The workflow runs only when files of bins/ or this file change (push; a dispatch is unfiltered).
@@ -65,8 +65,19 @@ jobs:
           # the matrix: one entry per component of components.tsv
           comps=$(grep -vE '^[[:space:]]*(#|$)' bins/components.tsv | cut -f1)
           [ -n "${comps}" ] || { echo "::error::no component in bins/components.tsv"; exit 1; }
-          for c in ${comps}; do grep -qE "^FROM .* AS ${c}\$" bins/Containerfile || { echo "::error::component ${c} has no stage in bins/Containerfile"; exit 1; }; done
-          echo "matrix=$(python3 -c 'import json,sys; print(json.dumps({"include":[{"component":c} for c in sys.argv[1:]]}))' ${comps})" >> "$GITHUB_OUTPUT"
+          # a second column `bst` marks a component built by bins/bst/local-build.sh (BuildStream); every other one has a stage in bins/Containerfile
+          entries=""
+          for c in ${comps}; do
+            kind=$(grep -vE '^[[:space:]]*(#|$)' bins/components.tsv | awk -F'\t' -v c="${c}" '$1 == c {print $2}')
+            if [ "${kind}" = bst ]; then
+              [ -f "bins/bst/elements/${c}.bst" ] || { echo "::error::component ${c} is marked bst but has no bins/bst/elements/${c}.bst"; exit 1; }
+            else
+              [ -z "${kind}" ] || { echo "::error::component ${c}: unknown builder column '${kind}'"; exit 1; }
+              grep -qE "^FROM .* AS ${c}\$" bins/Containerfile || { echo "::error::component ${c} has no stage in bins/Containerfile"; exit 1; }
+            fi
+            entries="${entries} ${c}:${kind:-podman}"
+          done
+          echo "matrix=$(python3 -c 'import json,sys; print(json.dumps({"include":[{"component":a.split(":")[0],"kind":a.split(":")[1]} for a in sys.argv[1:]]}))' ${entries})" >> "$GITHUB_OUTPUT"
           # the inputs of the build: every tracked file of bins/ and this workflow
           h=$(git ls-files -z bins ':!bins/toolchain-packages.txt' .github/workflows/bins.yml | xargs -0 sha256sum | sha256sum | cut -c1-16)
           echo "tag=inputs-${h}" >> "$GITHUB_OUTPUT"
@@ -107,6 +118,7 @@ jobs:
         if: steps.disk.outputs.low == 'true'
         uses: ublue-os/remove-unwanted-software@695eb75bc387dbcd9685a8e72d23439d8686cba6
       - name: Build the component stage
+        if: ${{ matrix.kind != 'bst' }}
         env:
           COMPONENT: ${{ matrix.component }}
         run: |
@@ -120,6 +132,18 @@ jobs:
           podman cp "${c}:/out/." "/tmp/tree/${COMPONENT}"
           podman rm "${c}" > /dev/null
           # tar keeps the file modes through the artifact
+          tar --numeric-owner -C "/tmp/tree/${COMPONENT}" -cf "/tmp/${COMPONENT}.tar" .
+          ls -l "/tmp/${COMPONENT}.tar"
+      # pcp: BuildStream in the bst2 container (privileged, /dev/fuse: podman build cannot do that) against Dakota's own runtime; the same script as the local replay.
+      # It pulls the prebuilt freedesktop-sdk artifacts from Dakota's public caches (about 74 pulls) and compiles only PCP; the bst2 image is 1.88 GB and the cache about 3 GB,
+      # both well inside the runner's free disk, so there is no cache action (a cold run took 2 min 27 s locally). sudo podman, like Dakota's own CI.
+      - name: Build the component with BuildStream
+        if: ${{ matrix.kind == 'bst' }}
+        env:
+          COMPONENT: ${{ matrix.component }}
+        run: |
+          set -euo pipefail
+          PODMAN="sudo podman" bins/bst/local-build.sh "${COMPONENT}" "/tmp/bstwork-${COMPONENT}" "/tmp/tree/${COMPONENT}"
           tar --numeric-owner -C "/tmp/tree/${COMPONENT}" -cf "/tmp/${COMPONENT}.tar" .
           ls -l "/tmp/${COMPONENT}.tar"
       - name: Disk after the build
@@ -179,12 +203,13 @@ jobs:
           # built on Ubuntu glibc 2.43, run on Dakota: every shared library must exist there. A BPF load is not possible in a container: not tried.
           podman pull ghcr.io/projectbluefin/dakota:stable
           files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* gamemode/root/usr/bin/gamemoded gamemode/root/usr/libexec/* fuse2/root/usr/lib/x86_64-linux-gnu/*.so.*.* | tr '\n' ' ')"
-          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f; done")
+          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f || true; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a binary needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
-          # pcp: its PMDAs and tools find libpcp next to them, so the library directory of the tree goes on LD_LIBRARY_PATH (the image has it on the system path); scripts are not ELF and print "not a dynamic executable"
+          # the loop only ldd's ELF files and never lets ldd's exit status end it (ldd exits 1 on a data file such as help.dir, and `set -e` would abort the step before the grep below);
+          # the `not found` grep is the failing condition. pcp: its PMDAs and tools find libpcp next to them, so the library directory of the tree goes on LD_LIBRARY_PATH (the image has it on the system path); scripts are not ELF and print "not a dynamic executable"
           pcplib=/t/pcp/root/usr/lib/x86_64-linux-gnu
-          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" -e LD_LIBRARY_PATH="${pcplib}" ghcr.io/projectbluefin/dakota:stable sh -c "for f in /t/pcp/root/usr/bin/* /t/pcp/root/usr/libexec/pcp/bin/* ${pcplib}/*.so.* /t/pcp/root/usr/libexec/pcp/pmdas/*/*; do [ -f \$f ] || continue; echo \"== \$f\"; ldd \$f; done")
+          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" -e LD_LIBRARY_PATH="${pcplib}" ghcr.io/projectbluefin/dakota:stable sh -c "for f in /t/pcp/root/usr/bin/* /t/pcp/root/usr/libexec/pcp/bin/* ${pcplib}/*.so.* /t/pcp/root/usr/libexec/pcp/pmdas/*/*; do [ -f \$f ] || continue; head -c4 \$f | grep -q ELF || continue; echo \"== \$f\"; ldd \$f || true; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a pcp file needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
           # the programs the staged pcp.conf names must exist on Dakota, and the library must start and read that conf

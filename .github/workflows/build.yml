@@ -6,9 +6,11 @@ name: Build container image
 # daily schedule (runs on main only, the default branch) and manual dispatch: rebuild, push as `latest` + `<date>`, sign;
 #   this is what picks up a new Dakota `:stable`. The scheduled run SKIPS the build (and so the push and the signing) when the
 #   digest of Dakota's `:stable` equals the base-digest label of the current `latest`; manual dispatch and pushes always build.
-# A push to `testing` that changes ONLY bins/, builder/ or their two workflows skips `Build and push image` and `Sign image` (the Containerfile copies the PINNED
-#   dakota-bins digest, so such a push cannot change the image). The workflow still starts on every push (no `paths:` filter: the main ruleset requires those two checks on the
+# A push to `testing` that changes ONLY bins/, builder/, tests/, CLAUDE.md, README.md or the bins/builder workflows skips `Build and push image` and `Sign image` (the Containerfile copies the PINNED
+#   dakota-bins digest and no Containerfile COPY reads docs or tests, so such a push cannot change the image). The workflow still starts on every push (no `paths:` filter: the main ruleset requires those two checks on the
 #   testing tip, and a filtered-out workflow would leave them pending); a job skipped by its `if` reports as passed. Every other push, and the schedule, dispatch and main, build.
+# The build job also checks the PINNED dakota-bins against the base it builds on (scripts/check-bins-on-base.sh) before building; the scheduled `drift` job compares the Dakota commit
+#   the bins are built against with the commit behind :stable and turns the run red on a difference without blocking the build.
 # Pull requests run the fast checks in test.yml and require-testing-branch.yml, no image build.
 on:
   schedule:
@@ -42,7 +44,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - name: Did a push to testing change only bins/ and builder/ files? (then the image cannot change)
+      - name: Did a push to testing change only files that cannot change the image (the allow-list below)? (then the image cannot change)
         id: range
         env:
           EVENT: ${{ github.event_name }}
@@ -59,11 +61,11 @@ jobs:
           files=$(git diff --name-only "${BEFORE}" "${SHA}") || { echo "building: git diff failed"; exit 0; }
           [ -n "${files}" ] || { echo "building: the push changes no file"; exit 0; }
           echo "changed files in ${BEFORE:0:7}..${SHA:0:7}:"; echo "${files}"
-          others=$(grep -vE '^(bins/|builder/|\.github/workflows/(bins|builder)\.yml$)' <<<"${files}" || true)
-          if [ -n "${others}" ]; then echo "building: files outside bins/builder:"; echo "${others}"; exit 0; fi
+          others=$(grep -vE '^(bins/|builder/|tests/|CLAUDE\.md$|README\.md$|\.github/workflows/(bins|builder)\.yml$)' <<<"${files}" || true)
+          if [ -n "${others}" ]; then echo "building: files that can change the image:"; echo "${others}"; exit 0; fi
           echo "bins_only=true" >> "$GITHUB_OUTPUT"
-          echo "::notice::skipping the image build: the push changes only bins/builder files, the image pins the dakota-bins digest"
-          echo "Skipped: bins/builder-only push (${BEFORE:0:7}..${SHA:0:7})" >> "${GITHUB_STEP_SUMMARY}"
+          echo "::notice::skipping the image build: the push changes only files that cannot change the image (bins, builder, tests, CLAUDE.md, README.md)"
+          echo "Skipped: push of files that cannot change the image (${BEFORE:0:7}..${SHA:0:7})" >> "${GITHUB_STEP_SUMMARY}"
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -181,6 +183,17 @@ jobs:
           ref="ghcr.io/redcodeworks/dakota-bins@${digest}"
           cosign verify --key bins/dakota-bins.pub "${ref}" > /dev/null || { echo "::error::the signature of ${ref} does not verify with bins/dakota-bins.pub"; exit 1; }
           echo "dakota-bins pinned: ${ref} (signature valid)"
+      # The pinned dakota-bins was checked against Dakota only when it was built. Dakota's :stable moves on its own, so the same class of checks (ldd of every ELF file, pminfo -V,
+      # the pcp.conf programs, --version of scx and gamemoded) runs here against the base THIS build uses, before anything is built, pushed or signed: a daily run that would ship a
+      # pinned bins that no longer runs on the new base goes red here and the previous :latest stays. Only the build job runs this, so a skipped build skips it too.
+      - name: Check the pinned dakota-bins against the base of this build
+        env:
+          BASE_DIGEST: ${{ needs.check.outputs.base_digest }}
+        run: |
+          set -euo pipefail
+          digest=$(sed -n 's/^ARG BINS_DIGEST=//p' Containerfile)
+          [[ "${digest}" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::BINS_DIGEST in the Containerfile is missing or malformed"; exit 1; }
+          scripts/check-bins-on-base.sh "${BASE_IMAGE}@${BASE_DIGEST}" "ghcr.io/redcodeworks/dakota-bins@${digest}"
       - name: Build
         env:
           GIT_SHA: ${{ github.sha }}
@@ -216,6 +229,36 @@ jobs:
             podman push --digestfile=/tmp/digestfile "${IMAGE}:${tag}"
           done
           echo "digest=$(< /tmp/digestfile)" >> "$GITHUB_OUTPUT"
+
+  # Does the Dakota commit the bins are built against (bins/bst/elements/dakota.bst) still match the commit behind Dakota's :stable? Scheduled runs only. It is its own job with no
+  # `needs`, and `build` does not need it, so a difference turns the scheduled run red (scripts/scheduled-runs.sh reports a failed newest scheduled run) without blocking the build,
+  # push or signing of the same run. It also runs when the scheduled build is skipped for an unchanged base digest: a pin or a base that stays out of step must keep the run red every
+  # day until the pin is bumped, and the check is a single skopeo call.
+  drift:
+    name: Dakota drift
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Compare the pinned Dakota commit with the commit behind :stable
+        run: |
+          set -euo pipefail
+          command -v skopeo > /dev/null || sudo apt-get install -y skopeo
+          pinned=$(sed -n 's/^  ref: //p' bins/bst/elements/dakota.bst)
+          [[ "${pinned}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no 40-hex ref in bins/bst/elements/dakota.bst"; exit 1; }
+          stable=$(skopeo inspect --format '{{ index .Labels "org.opencontainers.image.revision" }}' "docker://${BASE_IMAGE}")
+          [[ "${stable}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::${BASE_IMAGE} has no usable org.opencontainers.image.revision label (got '${stable}'): the drift cannot be checked"; exit 1; }
+          echo "pinned for the bins: ${pinned}"; echo "behind ${BASE_IMAGE}: ${stable}"
+          if [ "${pinned}" != "${stable}" ]; then
+            echo "::error::Dakota's :stable moved to ${stable}, the bins are built against ${pinned}. Rebuild the bins: set ref in bins/bst/elements/dakota.bst to ${stable}, build and sign dakota-bins on testing, bump BINS_TAG and BINS_DIGEST in the Containerfile. (This job does not stop the build; the build job checks the pinned bins against the new base.)"
+            exit 1
+          fi
+          echo "ok: the bins are built against the commit behind :stable"
 
   sign:
     name: Sign image

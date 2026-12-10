@@ -1,5 +1,6 @@
 """Fast checks for the pull request lane (no image build): run as `python3 -I tests/check.py` from the repo root."""
 import json
+import os
 import pathlib
 import re
 import subprocess
@@ -71,7 +72,7 @@ else:
         ("only a push to testing may skip", '[ "${EVENT}" != push ] || [ "${REF}" != refs/heads/testing ]' in _rr),
         ("build on a new branch or missing before", "^0+$" in _rr and "git cat-file -e" in _rr),
         ("the whole pushed range diffed", 'git diff --name-only "${BEFORE}" "${SHA}"' in _rr),
-        ("the bins/builder file set and nothing else", "^(bins/|builder/|\\.github/workflows/(bins|builder)\\.yml$)" in _rr),
+        ("the allow-list of files that cannot change the image, and nothing else", "^(bins/|builder/|tests/|CLAUDE\\.md$|README\\.md$|\\.github/workflows/(bins|builder)\\.yml$)" in _rr),
         ("build when the range changes no file", "changes no file" in _rr),
     ):
         if not _ok:
@@ -85,7 +86,118 @@ if _jobs["build"].get("name") != "Build and push image" or _jobs["sign"].get("na
 for _ev in ("schedule", "workflow_dispatch"):
     if _ev not in _bon:
         fail(f"build.yml: the {_ev} trigger must stay (always builds)")
+# nothing that can change the image may be in the skip allow-list: no COPY/ADD or bind mount of docs or tests, and the build and sign jobs do not run the tests
+_cfsrc = (root / "Containerfile").read_text()
+for _l in _cfsrc.splitlines():
+    if re.match(r"\s*(COPY|ADD)\b", _l) and "--from" not in _l and re.search(r"(^|\s)(\.|tests/?|CLAUDE\.md|README\.md|bins/?|builder/?)(\s|$)", _l.split(None, 1)[1]):
+        fail(f"Containerfile: {_l.strip()!r} copies a path the image-skip allow-list treats as irrelevant")
+for _j in ("build", "sign"):
+    if re.search(r"tests/|check\.py|CLAUDE\.md|README\.md", str(_jobs[_j])):
+        fail(f"build.yml: job {_j} uses tests/, CLAUDE.md or README.md, which the image-skip allow-list treats as irrelevant")
+# run the real `range` step on a scratch repository: what skips and what builds
+with tempfile.TemporaryDirectory() as _td:
+    _g = lambda *a: subprocess.run(["git", "-C", _td, "-c", "user.email=t@t", "-c", "user.name=t", *a], capture_output=True, text=True, check=True).stdout.strip()
+    _g("init", "-q")
+    _sf = pathlib.Path(tempfile.mkdtemp()) / "range.sh"
+    _sf.write_text(_rr)
+
+    def _commit(files):
+        for _n in files:
+            _fp = pathlib.Path(_td) / _n
+            _fp.parent.mkdir(parents=True, exist_ok=True)
+            _fp.write_text(_fp.read_text() + "x" if _fp.exists() else "x")
+        _g("add", "-A")
+        _g("commit", "-q", "-m", "c")
+        return _g("rev-parse", "HEAD")
+
+    def _decide(before, sha, event="push", ref="refs/heads/testing"):
+        _o = pathlib.Path(tempfile.mkdtemp()) / "out"
+        _o.write_text("")
+        subprocess.run(["bash", str(_sf)], cwd=_td, capture_output=True, text=True,
+                       env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(_o), "GITHUB_STEP_SUMMARY": "/dev/null", "EVENT": event, "REF": ref, "BEFORE": before, "SHA": sha})
+        return [l for l in _o.read_text().split() if l.startswith("bins_only=")][-1]
+
+    _base = _commit(["Containerfile", "bins/a", "tests/check.py", "CLAUDE.md", "README.md", "system_files/etc/x", "scripts/s", ".github/workflows/bins.yml"])
+    for _name, _files, _want in (
+        ("bins only", ["bins/a"], "true"), ("docs only", ["CLAUDE.md", "README.md"], "true"), ("tests only", ["tests/check.py", "tests/fixtures/f.conf"], "true"),
+        ("bins plus CLAUDE.md plus tests", ["bins/a", "bins/pcp/x", "CLAUDE.md", "tests/check.py"], "true"), ("bins workflow", [".github/workflows/bins.yml", ".github/workflows/builder.yml"], "true"),
+        ("docs plus system_files", ["CLAUDE.md", "system_files/etc/x"], "false"), ("docs plus Containerfile", ["README.md", "Containerfile"], "false"),
+        ("scripts only", ["scripts/s"], "false"), ("build.yml", [".github/workflows/build.yml"], "false"), ("test.yml", [".github/workflows/test.yml"], "false"),
+        ("require-testing-branch.yml", [".github/workflows/require-testing-branch.yml"], "false"), ("cosign.pub", ["cosign.pub"], "false"),
+        ("a new unknown file", ["docs/new.md"], "false"), ("a look-alike CLAUDE.md.bak", ["CLAUDE.md.bak"], "false"), ("a look-alike tests-extra/", ["tests-extra/a"], "false"),
+    ):
+        _head = _commit(_files)
+        _got = _decide(_base, _head)
+        if _got != f"bins_only={_want}":
+            fail(f"build.yml range step: {_name} gave {_got}, expected bins_only={_want}")
+        _base = _head
+    # a merge-style range of two commits (docs, then an image file) builds, the same two in the other order too
+    _b0 = _base
+    _commit(["CLAUDE.md"]); _h2 = _commit(["system_files/etc/x"])
+    if _decide(_b0, _h2) != "bins_only=false":
+        fail("build.yml range step: a range with an image file in an earlier or later commit must build")
+    _h3 = _commit(["tests/check.py"])
+    for _case, _args in (("all-zero before", ("0" * 40, _h3)), ("garbage before", ("nonsense", _h3)), ("empty diff", (_h3, _h3)),
+                         ("schedule", (_h3, _h3, "schedule", "refs/heads/main")), ("dispatch", (_b0, _h3, "workflow_dispatch", "refs/heads/testing")),
+                         ("push to main", (_b0, _h3, "push", "refs/heads/main"))):
+        if _decide(*_args) != "bins_only=false":
+            fail(f"build.yml range step: {_case} must build")
+    print("ok range step on a scratch repository: skip and build cases")
 print("ok bins-only skip: push trigger unfiltered, job-level if, check names unchanged")
+
+# the pinned dakota-bins is checked against the base of every image build, and the Dakota commit pin is compared with :stable on the schedule
+_cs = root / "scripts/check-bins-on-base.sh"
+if not _cs.is_file() or not os.access(_cs, os.X_OK):
+    fail("scripts/check-bins-on-base.sh must exist and be executable")
+else:
+    _r = subprocess.run(["bash", "-n", str(_cs)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bash -n scripts/check-bins-on-base.sh: {_r.stderr.strip()}")
+    _bsteps = [st.get("name", "") for st in _jobs["build"]["steps"]]
+    _ci = [i for i, n in enumerate(_bsteps) if n.startswith("Check the pinned dakota-bins against the base")]
+    _bi = _bsteps.index("Build")
+    _pi = _bsteps.index("Push") if "Push" in _bsteps else len(_bsteps)
+    if len(_ci) != 1 or not _ci[0] < _bi < _pi:
+        fail("build.yml: the build job needs one step `Check the pinned dakota-bins against the base ...` before `Build` and the push")
+    else:
+        _crun = _jobs["build"]["steps"][_ci[0]]["run"]
+        if "scripts/check-bins-on-base.sh" not in _crun or "BASE_DIGEST" not in _crun or "BINS_DIGEST" not in _crun or "dakota-bins@" not in _crun:
+            fail("build.yml: the compat step must run scripts/check-bins-on-base.sh on BASE_IMAGE@BASE_DIGEST and the pinned BINS_DIGEST")
+    _sh = _cs.read_text()
+    for _need in ("type=image,source=", "rw=false", "grep -q ELF", "|| true", "not found", "pminfo", "PCP_CONF", "--version", "gamemoded", "bins/bst/elements/dakota.bst", "rebuild the bins"):
+        if _need not in _sh:
+            fail(f"scripts/check-bins-on-base.sh lacks {_need}")
+    _dr = _jobs.get("drift", {})
+    if str(_dr.get("if", "")).strip() != "github.event_name == 'schedule'" or "needs" in _dr:
+        fail("build.yml: the drift job must run on the schedule only and have no `needs`")
+    for _j in ("check", "promote", "build", "sign"):
+        if "drift" in str(_jobs[_j].get("needs", "")):
+            fail(f"build.yml: job {_j} must not need the drift job (a drift must not block the build)")
+    _dsr = "\n".join(str(st.get("run", "")) for st in _dr.get("steps", []))
+    if "org.opencontainers.image.revision" not in _dsr or "bins/bst/elements/dakota.bst" not in _dsr or "exit 1" not in _dsr:
+        fail("build.yml: the drift job must compare the dakota.bst ref with the :stable revision label and fail on a difference")
+    # the worker on a scratch tree: ELF files and data files, a pass and a `not found`
+    with tempfile.TemporaryDirectory() as _td:
+        _t = pathlib.Path(_td)
+        (_t / "x/root/bin").mkdir(parents=True)
+        (_t / "x/LICENSES").mkdir()
+        (_t / "x/root/data").mkdir()
+        (_t / "x/root/data/help.dir").write_text("not an ELF file\n")
+        (_t / "x/LICENSES/lic").write_text("lic\n")
+        subprocess.run(["cp", "/bin/true", str(_t / "x/root/bin/ok")], check=True)
+        _ok = subprocess.run(["bash", str(_cs), "--inside", str(_t)], capture_output=True, text=True)
+        if _ok.returncode != 0 or "no 'not found'" not in _ok.stdout:
+            fail(f"scripts/check-bins-on-base.sh --inside on a good scratch tree must pass, got {_ok.returncode}: {_ok.stdout} {_ok.stderr}")
+        if subprocess.run(["which", "gcc"], capture_output=True).returncode == 0:
+            (_t / "dep.c").write_text("int dep(void){return 1;}\n")
+            (_t / "use.c").write_text("int dep(void);\nint use(void){return dep();}\n")
+            subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(_t / "libdepx.so.1"), "-Wl,-soname,libdepx.so.1", str(_t / "dep.c")], check=True)
+            subprocess.run(["gcc", "-shared", "-fPIC", "-o", str(_t / "x/root/bin/libuse.so"), str(_t / "use.c"), str(_t / "libdepx.so.1")], check=True)
+            (_t / "libdepx.so.1").unlink()
+            _bad = subprocess.run(["bash", str(_cs), "--inside", str(_t)], capture_output=True, text=True)
+            if _bad.returncode == 0 or "not found" not in _bad.stdout + _bad.stderr:
+                fail(f"scripts/check-bins-on-base.sh --inside must fail on a file with a missing library, got {_bad.returncode}: {_bad.stdout}")
+    print("ok base compat: script, step order, drift job independent and schedule-only, scratch ELF tree")
 
 # bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
 _bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
@@ -152,9 +264,14 @@ if not re.fullmatch(r"ghcr\.io/redcodeworks/dakota-builder:[A-Za-z0-9._-]+@sha25
     fail("bins/builder.env: BUILDER must be ghcr.io/redcodeworks/dakota-builder:<tag>@sha256:<64 hex>")
 _bcf = (root / "bins/Containerfile").read_text()
 _comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#")]
+_bst_comps = [l.split("\t")[0].strip() for l in (root / "bins/components.tsv").read_text().splitlines() if l.strip() and not l.startswith("#") and l.split("\t")[1:2] == ["bst"]]
 if not _comps:
     fail("bins/components.tsv lists no component")
 for _c in _comps:
+    if _c in _bst_comps:
+        if not (root / "bins/bst/elements" / f"{_c}.bst").is_file() or not (root / "bins" / _c / "upstream.env").is_file() or re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M):
+            fail(f"bins: the BuildStream component {_c} needs bins/bst/elements/{_c}.bst and an upstream.env, and no Containerfile stage")
+        continue
     if not re.search(rf"^FROM \S+ AS {_c}$", _bcf, re.M) or not (root / "bins" / _c / "upstream.env").is_file():
         fail(f"bins: component {_c} lacks a Containerfile stage or an upstream.env")
 if "gamemode" not in _comps:
@@ -196,20 +313,52 @@ else:
     if re.search(r"--enable-util|--enable-example|chmod\s+[0-7]*[4-7][0-7]{3}|chmod\s+\S*u\+s", _fb):
         fail("bins/fuse2/build.sh must not build the helpers or set a setuid bit")
     print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
-# pcp: Performance Co-Pilot 7.2.3, C-only core, pinned by tag AND commit (the release has no source tarball), allow-list in allow.txt, nothing below /var shipped
-if "pcp" not in _comps:
-    fail("bins/components.tsv must list pcp")
+# pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
+# allow-list in allow.txt, nothing below /var shipped
+if "pcp" not in _comps or "pcp" not in _bst_comps:
+    fail("bins/components.tsv must list pcp with the builder column `bst`")
 else:
     _pe = dict(l.split("=", 1) for l in (root / "bins/pcp/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _pe.get("UPSTREAM_REPO") != "performancecopilot/pcp" or not re.fullmatch(r"7\.\d+\.\d+", _pe.get("UPSTREAM_TAG", "")) or not re.fullmatch(r"[0-9a-f]{40}", _pe.get("UPSTREAM_COMMIT", "")):
         fail(f"bins/pcp/upstream.env: expected performancecopilot/pcp, a 7.x.y tag and a 40-hex commit, got {_pe}")
-    if not re.search(r"^FROM toolchain AS pcp$", _bcf, re.M) or "fetch-source.sh /binaries/pcp/upstream.env" not in _bcf:
-        fail("bins/Containerfile: the pcp stage must be FROM toolchain and fetch the pinned commit")
-    _pb = (root / "bins/pcp/build.sh").read_text()
-    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no",
-                  "--with-systemd=yes", "MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/"):
-        if _need not in _pb:
-            fail(f"bins/pcp/build.sh lacks {_need}")
+    if (root / "bins/pcp/build.sh").exists() or re.search(r"AS pcp$", _bcf, re.M):
+        fail("bins/pcp: the Ubuntu recipe (build.sh, Containerfile stage) is replaced by BuildStream, not kept next to it")
+    _pj = (root / "bins/bst/project.conf").read_text()
+    _pjy = yaml.safe_load(_pj)
+    if {"origin": "pip", "package-name": "buildstream-plugins", "sources": ["git"]} not in _pjy.get("plugins", []):
+        fail("bins/bst/project.conf: the git source plugin must come from the pip package buildstream-plugins (a junction origin cannot load the source of the junction itself)")
+    for _need in ("min-version: 2.5", "github: https://github.com/", "https://gbm.gnome.org:11003", "https://cache.projectbluefin.io:11001"):
+        if _need not in _pj:
+            fail(f"bins/bst/project.conf lacks {_need}")
+    _dj = yaml.safe_load((root / "bins/bst/elements/dakota.bst").read_text())
+    _dsrc = _dj["sources"][0]
+    if _dj["kind"] != "junction" or _dsrc["kind"] != "git" or _dsrc["url"] != "github:projectbluefin/dakota.git" or not re.fullmatch(r"[0-9a-f]{40}", _dsrc["ref"]) \
+            or _dj["config"]["options"].get("x86_64_v3") is not True or _dj["config"]["options"].get("gaming") is not False:
+        fail(f"bins/bst/elements/dakota.bst: expected a junction to projectbluefin/dakota pinned by a 40-hex commit with x86_64_v3 true and gaming false, got {_dj}")
+    _pel = yaml.safe_load((root / "bins/bst/elements/pcp.bst").read_text())
+    if _pel["kind"] != "manual" or _pel["sources"][0].get("ref") != _pe.get("UPSTREAM_COMMIT") or _pel["sources"][0]["url"] != "github:performancecopilot/pcp.git":
+        fail("bins/bst/elements/pcp.bst: the source must be performancecopilot/pcp at the commit of bins/pcp/upstream.env")
+    _pcmd = "\n".join(str(x) for k in ("configure-commands", "build-commands", "install-commands") for x in _pel["config"][k])
+    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no", "--with-systemd=yes",
+                  "--with-secure-sockets=yes", "--libdir=/usr/lib/x86_64-linux-gnu", "SYSTEMD_SYSTEMUNITDIR=", "usr/share/dakota-bins/pcp-record", "-e '/^SUBDIRS += qa$/d'", "make -j"):
+        if _need not in _pcmd:
+            fail(f"bins/bst/elements/pcp.bst lacks {_need}")
+    if "SUBDIRS=" in _pcmd or "ac_cv_lib_inih" in _pcmd:
+        fail("bins/bst/elements/pcp.bst: SUBDIRS must not go on the make command line, and the system inih is used (no ac_cv_lib_inih override)")
+    for _dep in ("components/openssl.bst", "components/cyrus-sasl.bst", "components/inih.bst", "components/systemd-libs.bst"):
+        if f"dakota.bst:freedesktop-sdk.bst:{_dep}" not in _pel["depends"]:
+            fail(f"bins/bst/elements/pcp.bst must depend on {_dep} of Dakota's freedesktop-sdk")
+    _pp = (root / "bins/pcp/postprocess.sh").read_text()
+    for _need in ("MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/", "pcp-record", "strip --strip-unneeded",
+                  "pcp-COPYING", "pcp-copyright"):
+        if _need not in _pp:
+            fail(f"bins/pcp/postprocess.sh lacks {_need}")
+    if "inih-LICENSE" in _pp or "./configure" in _pp:
+        fail("bins/pcp/postprocess.sh: no configure here (BuildStream builds), and no inih license (the system inih is linked, not vendored)")
+    _lb = (root / "bins/bst/local-build.sh").read_text()
+    for _need in ("--privileged --device /dev/fuse", "bst --no-interactive build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
+        if _need not in _lb:
+            fail(f"bins/bst/local-build.sh lacks {_need}")
     _kinds = []
     for _l in (root / "bins/pcp/allow.txt").read_text().splitlines():
         _l = _l.split("#", 1)[0].strip()
@@ -220,7 +369,7 @@ else:
             fail(f"bins/pcp/allow.txt: bad line {_l!r} (kind req|opt|no, a relative pattern, nothing below var/)")
         _kinds.append(tuple(_kp))
     for _need in ("usr/lib/x86_64-linux-gnu/libpcp.so.4", "usr/libexec/pcp/bin/pmcd", "usr/libexec/pcp/bin/pmlogger", "usr/bin/pminfo", "usr/lib/systemd/system/pmcd.service",
-                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf"):
+                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf", "usr/bin/pmlogger", "usr/lib/x86_64-linux-gnu/libpcp_web.so.1"):
         if ("req", _need) not in _kinds:
             fail(f"bins/pcp/allow.txt must require {_need}")
     for _unwanted in ("pmie", "pmproxy"):
@@ -229,12 +378,19 @@ else:
     _bw = (root / ".github/workflows/bins.yml").read_text()
     if "check-conf-progs.sh" not in _bw or "LD_LIBRARY_PATH" not in _bw or "/t/pcp/root" not in _bw:
         fail("bins.yml: the assemble job must ldd the pcp files, check the pcp.conf programs and run pminfo in dakota:stable")
+    _ldd_loops = re.findall(r"for f in [^;]*; do (.*?); done\"\)", _bw)
+    if len(_ldd_loops) < 2 or any("ldd" in _lp and "|| true" not in _lp for _lp in _ldd_loops):
+        fail("bins.yml: every ldd loop must end ldd with `|| true` (ldd exits 1 on a non-ELF file and set -e would abort the step before the `not found` grep)")
+    if not any("head -c4" in _lp and "grep -q ELF" in _lp for _lp in _ldd_loops if "pmdas" not in _lp) and not any("grep -q ELF" in _lp for _lp in _ldd_loops):
+        fail("bins.yml: the pcp ldd loop must skip non-ELF files (the pmdas directories hold data files)")
+    if "bins/bst/local-build.sh" not in _bw or "matrix.kind == 'bst'" not in _bw or "matrix.kind != 'bst'" not in _bw:
+        fail("bins.yml: the build job must run bins/bst/local-build.sh for the bst component and podman build for the others")
     _cp = root / "bins/pcp/check-conf-progs.sh"
     _good = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-ok.conf")], capture_output=True, text=True)
     _bad = subprocess.run([str(_cp), str(root / "tests/fixtures/pcp-conf-bad.conf")], capture_output=True, text=True)
     if _good.returncode != 0 or _bad.returncode == 0 or "PCP_WHICH_PROG" not in _bad.stdout:
         fail(f"bins/pcp/check-conf-progs.sh: expected pass on pcp-conf-ok.conf and a PCP_WHICH_PROG failure on pcp-conf-bad.conf, got {_good.returncode}/{_bad.returncode} {_bad.stdout!r}")
-    print("ok pcp component:", _pe.get("UPSTREAM_TAG"), _pe.get("UPSTREAM_COMMIT", "")[:12], f"{len(_kinds)} allow-list lines")
+    print("ok pcp component (BuildStream):", _pe.get("UPSTREAM_TAG"), _pe.get("UPSTREAM_COMMIT", "")[:12], _dsrc["ref"][:8], f"{len(_kinds)} allow-list lines")
 for _f in sorted((root / "bins").rglob("*.sh")):
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
