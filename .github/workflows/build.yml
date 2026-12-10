@@ -142,7 +142,8 @@ jobs:
           for tag in latest "${day}"; do
             got=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:${tag}")
             [ "${got}" = "${digest}" ] || { echo "::error::${tag} is ${got}, expected ${digest}"; exit 1; }
-            cosign verify --key cosign.pub "${IMAGE}:${tag}" > /dev/null || { echo "::error::no valid signature through ${tag}"; exit 1; }
+            # a bounded retry: ghcr.io can lag between the copy and the read-back (scripts/retry-verify.sh); a missing or wrong signature still fails after the last attempt
+            scripts/retry-verify.sh cosign verify --key cosign.pub "${IMAGE}:${tag}" || { echo "::error::no valid signature through ${tag}"; exit 1; }
           done
           echo "promoted testing ${rev} (${digest}) to latest and ${day}"
           echo "promoted=true" >> "$GITHUB_OUTPUT"
@@ -292,4 +293,5 @@ jobs:
       - name: Verify the signature with the public key
         env:
           DIGEST: ${{ needs.build.outputs.digest }}
-        run: cosign verify --key cosign.pub "${IMAGE}@${DIGEST}" > /dev/null && echo "signature valid"
+        # ghcr.io is not read-after-write consistent: a verify four seconds after the push said "no signatures found" (run 48644388825). Retry the READ, never the signing.
+        run: scripts/retry-verify.sh cosign verify --key cosign.pub "${IMAGE}@${DIGEST}" && echo "signature valid"

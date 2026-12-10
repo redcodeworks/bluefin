@@ -199,6 +199,40 @@ else:
                 fail(f"scripts/check-bins-on-base.sh --inside must fail on a file with a missing library, got {_bad.returncode}: {_bad.stdout}")
     print("ok base compat: script, step order, drift job independent and schedule-only, scratch ELF tree")
 
+# every verify after a registry write goes through scripts/retry-verify.sh (ghcr.io read-after-write lag), the signing itself is never retried
+_rv = root / "scripts/retry-verify.sh"
+if not _rv.is_file() or not os.access(_rv, os.X_OK):
+    fail("scripts/retry-verify.sh must exist and be executable")
+else:
+    _rvt = _rv.read_text()
+    for _need in ("VERIFY_ATTEMPTS:-6", "VERIFY_SLEEP:-10", "exit 0", "exit 1", "still failing after"):
+        if _need not in _rvt:
+            fail(f"scripts/retry-verify.sh lacks {_need}")
+    _sigrun = "\n".join(str(st.get("run", "")) for st in _jobs["sign"]["steps"])
+    _prun = "\n".join(str(st.get("run", "")) for st in _jobs["promote"]["steps"])
+    if "retry-verify.sh cosign verify --key cosign.pub \"${IMAGE}@${DIGEST}\"" not in _sigrun:
+        fail("build.yml: the verify after `cosign sign` must run through scripts/retry-verify.sh")
+    if "retry-verify.sh cosign verify --key cosign.pub \"${IMAGE}:${tag}\"" not in _prun:
+        fail("build.yml: the verify through the copied tags must run through scripts/retry-verify.sh")
+    if re.search(r"retry-verify\.sh\s+cosign sign|for .*; do[^\n]*cosign sign", _sigrun):
+        fail("build.yml: the signing itself must never be retried")
+    with tempfile.TemporaryDirectory() as _td:
+        _bin = pathlib.Path(_td) / "bin"
+        _bin.mkdir()
+        _cnt = pathlib.Path(_td) / "count"
+        _stub = _bin / "cosign"
+        _stub.write_text(f'#!/bin/sh\nn=$(cat {_cnt} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {_cnt}\nif [ "$n" -le "$FAILS" ]; then echo "Error: no signatures found"; exit 10; fi\necho ok\n')
+        _stub.chmod(0o755)
+        _env = {"PATH": f"{_bin}:/usr/bin:/bin", "VERIFY_SLEEP": "0"}
+        for _fails, _want in (("2", 0), ("5", 0), ("6", 1), ("1000", 1)):
+            _cnt.write_text("0")
+            _r = subprocess.run([str(_rv), "cosign", "verify", "x"], capture_output=True, text=True, env={**_env, "FAILS": _fails})
+            if _r.returncode != _want:
+                fail(f"scripts/retry-verify.sh with a stub failing {_fails} times: expected exit {_want}, got {_r.returncode}: {_r.stdout} {_r.stderr}")
+            if _want == 1 and ("no signatures found" not in _r.stderr or _cnt.read_text().strip() != "6"):
+                fail(f"scripts/retry-verify.sh must try exactly 6 times and print the last error when all fail, got {_cnt.read_text().strip()} tries: {_r.stderr}")
+    print("ok sign/promote verify retry: wrapper used, stub passes after 2 failures, always-failing stub fails after 6")
+
 # bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
 _bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
 for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.result"), ("sign", "needs.assemble.result")):
