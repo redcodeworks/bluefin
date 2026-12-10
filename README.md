@@ -27,6 +27,7 @@ What you get on top of Dakota:
 - The gamemode daemon (`gamemoded`, set to switch the power profile to performance while a game runs). Run `ujust gamemode-setup` once to let your user use it.
 - A "SteamOS" entry in the GDM session menu (Steam Big Picture with gamescope, run from a `steambox` distrobox you set up yourself); `ujust steamos-session` writes your display settings.
 - An optional Cockpit web console (a container, off by default): `ujust cockpit enable` starts it at `https://localhost:9090`. Careful: a Cockpit login is a root-equivalent console on your machine.
+- Performance Co-Pilot (`pmcd` and `pmlogger`, on by default): it records system metrics history to `/var/log/pcp` and answers `pminfo`, `pmstat` and `pmval` on this machine; it is not reachable from the network.
 - A larger locked-memory limit for members of the `wheel` group (games and emulators).
 - The sched_ext CPU schedulers (`scx_*`) and the extest library (`libextest.so`, for Steam Input on Wayland, only when you point `LD_PRELOAD` at it), installed but off. Pick one with `ujust scheduler` (at boot, and optionally only while a game runs through gamemode), or try one with `sudo systemctl start scx@rusty.service` (any name in
   `/usr/share/dakota-layers/schedulers.tsv`, without the `scx_` prefix), look at `cat /sys/kernel/sched_ext/root/ops`, and go back
