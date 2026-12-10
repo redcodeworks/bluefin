@@ -169,6 +169,7 @@ grep -q '^Type=exec' "${out}/root/usr/lib/systemd/system/pmlogger_check.service"
     --bin "_dest/usr/libexec/pcp/bin/pmlogger:root/usr/libexec/pcp/bin/pmlogger" \
     --license COPYING:pcp-COPYING \
     --license debian/copyright:pcp-copyright \
+    --license vendor/github.com/benhoyt/inih/LICENSE.txt:inih-LICENSE \
     --info "built: PCP ${version}, C-only core (configure --with-systemd=yes --with-secure-sockets=no, Python, Perl, Qt, SELinux, bpf and the optional PMDAs off); real files below /usr and /etc, /var recreated by tmpfiles.d"
 {
     echo "shared libraries needed by the other shipped ELF files:"

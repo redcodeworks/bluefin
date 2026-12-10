@@ -207,7 +207,7 @@ else:
         fail("bins/Containerfile: the pcp stage must be FROM toolchain and fetch the pinned commit")
     _pb = (root / "bins/pcp/build.sh").read_text()
     for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no",
-                  "--with-systemd=yes", "--with-secure-sockets=no", "ac_cv_lib_inih_ini_parse=no ./configure", "MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/"):
+                  "--with-systemd=yes", "--with-secure-sockets=no", "vendor/github.com/benhoyt/inih/LICENSE.txt:inih-LICENSE", "ac_cv_lib_inih_ini_parse=no ./configure", "MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/"):
         if _need not in _pb:
             fail(f"bins/pcp/build.sh lacks {_need}")
     _kinds = []
