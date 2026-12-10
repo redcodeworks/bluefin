@@ -19,26 +19,6 @@ ${podman_cmd} run --rm --privileged --device /dev/fuse --network=host \
     "${image}" bash -c 'set -euo pipefail; bst --no-interactive source track "$1.bst"' -- "${el}"
 if [[ "${podman_cmd}" == sudo* ]]; then sudo chown -R "$(id -u):$(id -g)" "${here}"; fi
 file="${here}/elements/${el}.bst"
-# crates of a git dependency that the cargo source cannot vendor (it would download the crates.io release of the same name and version): the element names them in a marker line
-# `# git-crates: <name> <name>`; their entries are removed from the tracked ref (a git source stages the real code, see the element)
-gitcrates=$(sed -n 's/^# git-crates: //p' "${file}")
-if [[ -n "${gitcrates}" ]]; then
-    python3 -I - "${file}" ${gitcrates} <<'PY'
-import re, sys
-path, names = sys.argv[1], set(sys.argv[2:])
-out, skip = [], False
-for line in open(path).read().split("\n"):
-    m = re.match(r"^(\s*)- name: (\S+)\s*$", line)
-    if m:
-        skip = m.group(2) in names
-        indent = m.group(1)
-    elif skip and not re.match(r"^" + re.escape(indent) + r"  \S", line):
-        skip = False
-    if not skip:
-        out.append(line)
-open(path, "w").write("\n".join(out))
-PY
-fi
 n=$(grep -cE '^\s*- name: ' "${file}" || true)
 echo "${el}.bst: ${n} crates in the cargo ref"
 git -C "${here}" diff --stat -- "elements/${el}.bst" || true

@@ -27,7 +27,7 @@ data=(
     usr/share/xdg-desktop-portal/niri-portals.conf
     usr/share/niri/default-config.kdl
 )
-for f in "${binaries[@]}" "${scripts[@]}" "${data[@]}" "${rec}/LICENSE"; do
+for f in "${binaries[@]}" "${scripts[@]}" "${data[@]}" "${rec}/LICENSE" "${rec}/toolchain.txt"; do
     [[ -f "${dest}/${f}" ]] || { echo "postprocess.sh: expected install file missing: ${f}" >&2; (cd "${dest}" && find . -type f | sort) >&2; exit 1; }
 done
 command -v strip > /dev/null || { echo "postprocess.sh: strip is not installed" >&2; exit 1; }
@@ -47,9 +47,11 @@ for f in "${data[@]}"; do install -D -m 0644 "${dest}/${f}" "${out}/root/${f}"; 
 for f in "${scripts[@]}"; do install -D -m 0755 "${dest}/${f}" "${out}/root/${f}"; done
 bin_args=()
 for f in "${binaries[@]}"; do bin_args+=(--bin "${f}:root/${f}"); done
+# BUILDINFO records the tools of the BuildStream sandbox (written by the element), not the host's
+export BUILDINFO_TOOLCHAIN_FILE="${dest}/${rec}/toolchain.txt"
 "${stage}" --out "${out}" --env "${envfile}" --src "${dest}" "${bin_args[@]}" \
     --license "${rec}/LICENSE:niri-LICENSE" \
-    --info "built: cargo --release --frozen --offline -p niri (default features: dbus, systemd, xdp-gnome-screencast) with BuildStream against Dakota's freedesktop-sdk; crates vendored by the cargo source, smithay (git rev ff5fa7df) vendored from a git source" \
+    --info "built: cargo --release --frozen --offline -p niri (default features: dbus, systemd, xdp-gnome-screencast) with BuildStream against Dakota's freedesktop-sdk; dependencies from the release asset niri-26.04-vendored-dependencies.tar.xz (smithay git rev ff5fa7df included)" \
     --info "the glibc line above is the host that ran this post-processing; the files link the glibc of the Dakota junction pin (${EXTRA_INFO:-no pin info given})"
 
 (cd "${out}/root" && find . -type f | sed 's#^\./##' | LC_ALL=C sort) > "${out}/FILES"

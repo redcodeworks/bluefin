@@ -2,11 +2,10 @@ kind: manual
 
 # niri v26.04 (niri-wm/niri, GPL-3.0-or-later): the compositor and its session files. Rust, default features (dbus, systemd, xdp-gnome-screencast: pipewire). SPIKE (Kevin 2026-12-10): a
 # separate component, removable with one `git revert`.
-# CRATES: the `cargo` source vendors the 476 crates.io packages of Cargo.lock into ./crates (ref filled by bins/bst/track.sh niri). The lock has TWO more packages from ONE git dependency,
-# smithay and smithay-drm-extras at rev ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef (Smithay/smithay, MIT), which the cargo source cannot fetch (it would download the crates.io RELEASES of the same
-# name and version, i.e. different code): track.sh removes those two entries from the ref (marker below), a `git` source stages the pinned smithay checkout, and the build puts it into ./crates in
-# `cargo vendor` form (a directory per package, a .cargo-checksum.json without files) and tells cargo, through $CARGO_HOME/config.toml, that the git source is replaced by the vendored directory.
-# git-crates: smithay smithay-drm-extras
+# SOURCES (no git, no cargo source: niri's .gitattributes sends the wiki images through git-lfs, which the bst2 image's git cannot smudge in the sandbox, so every `git` source of niri fails at
+# checkout; the GitHub source ARCHIVE excludes them): (A) the release source archive of the tag, pinned by sha256; (B) the packager asset niri-26.04-vendored-dependencies.tar.xz, every Rust
+# dependency in `cargo vendor` form, smithay and smithay-drm-extras (the git dependency, rev ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef) included. The provenance (tag v26.04 = commit 8ed0da44, an
+# annotated tag) is in bins/niri/upstream.env; the archive does not contain the commit hash, so the pins are the two sha256 values. The build writes the `cargo vendor` source replacement itself.
 # System libraries (Dakota's own sonames): libinput, libdisplay-info, libseat, libxkbcommon, pipewire, pango, cairo, glib, libdrm, libgbm (mesa), libudev (systemd-libs), wayland, libglvnd (EGL),
 # libclang for bindgen (llvm). Element names are untested until the first replay.
 
@@ -40,15 +39,21 @@ config:
     set -e
     export CARGO_HOME="$PWD/.cargo-home"
     mkdir -p "${CARGO_HOME}"
-    # the git dependency in `cargo vendor` form: one directory per package below the vendored directory, with a checksum file that lists no files
-    mv smithay-git crates/smithay
-    cp -a crates/smithay/smithay-drm-extras crates/smithay-drm-extras
-    for d in smithay smithay-drm-extras; do printf '{"files":{},"package":null}' > "crates/${d}/.cargo-checksum.json"; done
+    # what really builds this (the CI runner's tools are not these): recorded for BUILDINFO
+    { echo "rustc: $(rustc --version)"; echo "cargo: $(cargo --version)"; echo "clang: $(clang --version | head -n1)"; echo "glibc: $(ldd --version | head -n1)"; } > toolchain.txt
+    cat toolchain.txt
+    # the standard `cargo vendor` replacement: crates.io and the smithay git dependency of Cargo.lock both come from ./vendor
     cat > "${CARGO_HOME}/config.toml" <<'EOF2'
-    [source.smithay-git]
+    [source.crates-io]
+    replace-with = "vendored-sources"
+
+    [source."git+https://github.com/Smithay/smithay.git?rev=ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef"]
     git = "https://github.com/Smithay/smithay.git"
     rev = "ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef"
     replace-with = "vendored-sources"
+
+    [source.vendored-sources]
+    directory = "vendor"
     EOF2
     cargo build --release --frozen --offline -p niri
 
@@ -63,18 +68,15 @@ config:
     install -D -m 0644 resources/niri-portals.conf "%{install-root}/usr/share/xdg-desktop-portal/niri-portals.conf"
     install -D -m 0644 resources/default-config.kdl "%{install-root}/usr/share/niri/default-config.kdl"
     install -D -m 0644 LICENSE "%{install-root}/usr/share/dakota-bins/niri-record/LICENSE"
+    install -D -m 0644 toolchain.txt "%{install-root}/usr/share/dakota-bins/niri-record/toolchain.txt"
 
 sources:
-- kind: git
-  url: github:niri-wm/niri.git
-  # tag v26.04 (annotated) = this commit; bins/niri/upstream.env holds the same pin and tests/check.py compares them
-  ref: 8ed0da44d974c32c6877d2f4630c314da0717ecb
-- kind: git
-  url: github:Smithay/smithay.git
-  directory: smithay-git
-  # the rev Cargo.lock names for smithay and smithay-drm-extras (git+https://github.com/Smithay/smithay.git?rev=...)
-  ref: ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef
-# must stay AFTER the source that stages Cargo.lock
-- kind: cargo
-  url: crates:crates
-  ref: []
+# (A) the code. The archive has the top directory niri-26.04/, stripped by the default base-dir.
+- kind: tar
+  url: github:niri-wm/niri/archive/refs/tags/v26.04.tar.gz
+  ref: 134c602d8e0d53413a52d6cd58f9ce7e79a07d03288ee0a51ba1abd5db1b1ad9
+# (B) the dependencies. The archive has the top directory vendor/, kept (base-dir empty) so that it ends as ./vendor next to Cargo.toml.
+- kind: tar
+  url: github:niri-wm/niri/releases/download/v26.04/niri-26.04-vendored-dependencies.tar.xz
+  base-dir: ''
+  ref: 407c525cd78710e72455c48741756857ca47dc32910a42f82cd40992a34beed6
