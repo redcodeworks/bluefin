@@ -1,5 +1,5 @@
 name: Dakota binaries image
-# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx, extest, gamemode and fuse2, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
+# Builds ghcr.io/redcodeworks/dakota-bins (bins/: scx, extest, gamemode, fuse2 and pcp, built on Ubuntu 26.04), a files-only image the main image will consume by digest.
 # plan: reads bins/components.tsv, decides whether a build is needed and emits the matrix. build: one independent job per component (podman build --target,
 #   output tree uploaded as an artifact). assemble: puts the trees into the FROM scratch image, runs it against dakota:stable, pushes on testing. sign: signs the digest, then moves
 #   `testing`. bins: one aggregate check that passes when everything succeeded or was skipped by plan.
@@ -182,6 +182,14 @@ jobs:
           out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a binary needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
+          # pcp: its PMDAs and tools find libpcp next to them, so the library directory of the tree goes on LD_LIBRARY_PATH (the image has it on the system path); scripts are not ELF and print "not a dynamic executable"
+          pcplib=/t/pcp/root/usr/lib/x86_64-linux-gnu
+          out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" -e LD_LIBRARY_PATH="${pcplib}" ghcr.io/projectbluefin/dakota:stable sh -c "for f in /t/pcp/root/usr/bin/* /t/pcp/root/usr/libexec/pcp/bin/* ${pcplib}/*.so.* /t/pcp/root/usr/libexec/pcp/pmdas/*/*; do [ -f \$f ] || continue; echo \"== \$f\"; ldd \$f; done")
+          echo "${out}"
+          if grep -q 'not found' <<<"${out}"; then echo "::error::a pcp file needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
+          # the programs the staged pcp.conf names must exist on Dakota, and the library must start and read that conf
+          podman run --rm -v "${PWD}/bins/out:/t:ro" -v "${PWD}/bins/pcp:/c:ro" ghcr.io/projectbluefin/dakota:stable /c/check-conf-progs.sh /t/pcp/root/etc/pcp.conf
+          podman run --rm -v "${PWD}/bins/out:/t:ro" -e LD_LIBRARY_PATH="${pcplib}" -e PCP_CONF=/t/pcp/root/etc/pcp.conf ghcr.io/projectbluefin/dakota:stable /t/pcp/root/usr/bin/pminfo -V
           first=$(cd bins/out && ls scx/bin/scx_* | head -1)
           podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable "/t/${first}" --version
           podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable /t/gamemode/root/usr/bin/gamemoded --version
