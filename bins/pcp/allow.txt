@@ -11,6 +11,54 @@ no */pmsnap*
 no */pmsearch*
 no */pmseries*
 no */pmmgr*
+# the Python tools (the bindings are shipped, the tools are not): one exact line each, NOT a pcp-* glob (pcp-atop and pcp-htop are ELF tools that must keep shipping)
+no usr/libexec/pcp/bin/pcp-buddyinfo
+no usr/libexec/pcp/bin/pcp-dmcache
+no usr/libexec/pcp/bin/pcp-dstat
+no usr/libexec/pcp/bin/pcp-free
+no usr/libexec/pcp/bin/pcp-geolocate
+no usr/libexec/pcp/bin/pcp-iostat
+no usr/libexec/pcp/bin/pcp-ipcs
+no usr/libexec/pcp/bin/pcp-meminfo
+no usr/libexec/pcp/bin/pcp-mpstat
+no usr/libexec/pcp/bin/pcp-netstat
+no usr/libexec/pcp/bin/pcp-nfsiostat
+no usr/libexec/pcp/bin/pcp-numastat
+no usr/libexec/pcp/bin/pcp-pidstat
+no usr/libexec/pcp/bin/pcp-ps
+no usr/libexec/pcp/bin/pcp-rocestat
+no usr/libexec/pcp/bin/pcp-slabinfo
+no usr/libexec/pcp/bin/pcp-ss
+no usr/libexec/pcp/bin/pcp-tapestat
+no usr/libexec/pcp/bin/pcp-uptime
+no usr/libexec/pcp/bin/pcp-verify
+no usr/libexec/pcp/bin/pcp-zoneinfo
+# symlinks to those tools (a shipped symlink must resolve inside the tree)
+no usr/bin/pmiostat
+no usr/libexec/pcp/bin/pcp-lvmcache
+# configuration of tools and Python PMDAs that are not shipped
+no etc/pcp/dstat/*
+no etc/pcp/pmrep/*
+no etc/pcp/db2/*
+no etc/pcp/db2local/*
+no etc/pcp/elasticsearch/*
+no etc/pcp/haproxy/*
+no etc/pcp/hdb/*
+no etc/pcp/netcheck/*
+no etc/pcp/nixl/*
+no etc/pcp/rabbitmq/*
+no etc/pcp/uwsgi/*
+no etc/pcp/pmlogconf/db2/*
+no etc/pcp/pmlogconf/db2local/*
+no etc/pcp/pmlogconf/elasticsearch/*
+no etc/pcp/pmlogconf/netcheck/*
+no etc/pcp/pmlogconf/openvswitch/*
+no etc/pcp/pmlogconf/rabbitmq/*
+no etc/pcp/pmlogconf/uwsgi/*
+no etc/pcp/pmlogrewrite/nfsclient_migrate.conf
+# only the plain precompiled .pyc (python runs at optimization level 0 and /usr is read-only)
+no *.opt-1.pyc
+no *.pyo
 
 # libraries (soname = file name; the dev symlinks, headers, pkg-config files and static libraries are not shipped)
 req usr/lib/x86_64-linux-gnu/libpcp.so.4
@@ -96,6 +144,18 @@ opt usr/libexec/pcp/pmdas/kvm/*
 opt usr/libexec/pcp/pmdas/pmimport/*
 opt usr/libexec/pcp/pmdas/systemd/*
 opt usr/libexec/pcp/pmdas/btrfs/*
+
+# the Python 3 bindings (Dakota's python is 3.14: the version is in the paths on purpose, a python bump must fail this build and be looked at). Only the `pcp` package and the C extension
+# modules; the Python tools (pmrep, pmpython, pcp2*, the Python PMDAs) are not listed, and postprocess.sh fails when a shipped file is a python script.
+req usr/lib/python3.14/site-packages/pcp/pmapi.py
+req usr/lib/python3.14/site-packages/pcp/__init__.py
+req usr/lib/python3.14/site-packages/cpmapi.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/pcp/*
+opt usr/lib/python3.14/site-packages/cpmda.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/cpmgui.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/cpmi.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/cmmv.cpython-314-x86_64-linux-gnu.so
+opt usr/lib/python3.14/site-packages/pcp-*.egg-info/*
 
 # systemd and tmpfiles.d files PCP installs itself
 req usr/lib/systemd/system/pmcd.service

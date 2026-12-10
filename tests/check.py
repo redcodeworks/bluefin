@@ -427,18 +427,22 @@ else:
     if _pel["kind"] != "manual" or _pel["sources"][0].get("ref") != _pe.get("UPSTREAM_COMMIT") or _pel["sources"][0]["url"] != "github:performancecopilot/pcp.git":
         fail("bins/bst/elements/pcp.bst: the source must be performancecopilot/pcp at the commit of bins/pcp/upstream.env")
     _pcmd = "\n".join(str(x) for k in ("configure-commands", "build-commands", "install-commands") for x in _pel["config"][k])
-    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no", "--with-systemd=yes",
+    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=yes", "--with-perl=no", "--with-qt=no", "--with-selinux=no", "--with-systemd=yes",
                   "--with-secure-sockets=yes", "--libdir=/usr/lib/x86_64-linux-gnu", "SYSTEMD_SYSTEMUNITDIR=", "usr/share/dakota-bins/pcp-record", "-e '/^SUBDIRS += qa$/d'", "make -j"):
         if _need not in _pcmd:
             fail(f"bins/bst/elements/pcp.bst lacks {_need}")
     if "SUBDIRS=" in _pcmd or "ac_cv_lib_inih" in _pcmd:
         fail("bins/bst/elements/pcp.bst: SUBDIRS must not go on the make command line, and the system inih is used (no ac_cv_lib_inih override)")
-    for _dep in ("components/openssl.bst", "components/cyrus-sasl.bst", "components/inih.bst", "components/systemd-libs.bst"):
+    for _dep in ("components/openssl.bst", "components/cyrus-sasl.bst", "components/inih.bst", "components/systemd-libs.bst", "components/python3.bst"):
         if f"dakota.bst:freedesktop-sdk.bst:{_dep}" not in _pel["depends"]:
             fail(f"bins/bst/elements/pcp.bst must depend on {_dep} of Dakota's freedesktop-sdk")
+    if "dakota.bst:freedesktop-sdk.bst:components/python3-setuptools.bst" not in _pel["build-depends"]:
+        fail("bins/bst/elements/pcp.bst must build-depend on python3-setuptools (the Python bindings are built by setup.py)")
+    if any("python" in _k[1] and _k[0] != "no" and "site-packages" not in _k[1] for _k in [tuple(l.split("#", 1)[0].split()[:2]) for l in (root / "bins/pcp/allow.txt").read_text().splitlines() if l.split("#", 1)[0].strip()]):
+        fail("bins/pcp/allow.txt: no Python tool may be listed (only the modules below usr/lib/python3.14/site-packages)")
     _pp = (root / "bins/pcp/postprocess.sh").read_text()
     for _need in ("MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/", "pcp-record", "strip --strip-unneeded",
-                  "pcp-COPYING", "pcp-copyright"):
+                  "pcp-COPYING", "pcp-copyright", "python scripts would ship"):
         if _need not in _pp:
             fail(f"bins/pcp/postprocess.sh lacks {_need}")
     if "inih-LICENSE" in _pp or "./configure" in _pp:
@@ -457,12 +461,25 @@ else:
             fail(f"bins/pcp/allow.txt: bad line {_l!r} (kind req|opt|no, a relative pattern, nothing below var/)")
         _kinds.append(tuple(_kp))
     for _need in ("usr/lib/x86_64-linux-gnu/libpcp.so.4", "usr/libexec/pcp/bin/pmcd", "usr/libexec/pcp/bin/pmlogger", "usr/bin/pminfo", "usr/lib/systemd/system/pmcd.service",
-                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf", "usr/bin/pmlogger", "usr/lib/x86_64-linux-gnu/libpcp_web.so.1"):
+                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf", "usr/bin/pmlogger", "usr/lib/x86_64-linux-gnu/libpcp_web.so.1",
+                  "usr/lib/python3.14/site-packages/pcp/pmapi.py", "usr/lib/python3.14/site-packages/cpmapi.cpython-314-x86_64-linux-gnu.so"):
         if ("req", _need) not in _kinds:
             fail(f"bins/pcp/allow.txt must require {_need}")
     for _unwanted in ("pmie", "pmproxy"):
         if ("no", f"*/{_unwanted}*") not in _kinds:
             fail(f"bins/pcp/allow.txt must exclude {_unwanted}")
+    _noset = {k[1] for k in _kinds if k[0] == "no"}
+    _pytools = "buddyinfo dmcache dstat free geolocate iostat ipcs meminfo mpstat netstat nfsiostat numastat pidstat ps rocestat slabinfo ss tapestat uptime verify zoneinfo".split()
+    for _t in _pytools:
+        if f"usr/libexec/pcp/bin/pcp-{_t}" not in _noset:
+            fail(f"bins/pcp/allow.txt: the Python tool pcp-{_t} must be excluded with an exact `no` line")
+    for _need in ("usr/bin/pmiostat", "usr/libexec/pcp/bin/pcp-lvmcache", "etc/pcp/dstat/*", "etc/pcp/pmrep/*", "etc/pcp/pmlogrewrite/nfsclient_migrate.conf", "*.opt-1.pyc", "*.pyo"):
+        if _need not in _noset:
+            fail(f"bins/pcp/allow.txt must exclude {_need}")
+    if any(n.startswith("usr/libexec/pcp/bin/pcp-") and "*" in n for n in _noset):
+        fail("bins/pcp/allow.txt: no pcp-* glob (pcp-atop and pcp-htop are ELF tools that must keep shipping)")
+    if any(k[0] != "no" and (k[1].endswith(".pyo") or "opt-1" in k[1]) for k in _kinds):
+        fail("bins/pcp/allow.txt: only the plain .cpython-314.pyc files may ship, no .opt-1.pyc or .pyo")
     _bw = (root / ".github/workflows/bins.yml").read_text()
     if "check-conf-progs.sh" not in _bw or "LD_LIBRARY_PATH" not in _bw or "/t/pcp/root" not in _bw:
         fail("bins.yml: the assemble job must ldd the pcp files, check the pcp.conf programs and run pminfo in dakota:stable")
