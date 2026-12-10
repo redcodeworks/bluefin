@@ -710,6 +710,30 @@ if list((root / "system_files").rglob("*fusermount*")) + list((root / "system_fi
     fail("system_files must not add fusermount or mount.fuse")
 print("ok fuse2 install: libraries and licenses only")
 
+# pcp in the main image: the files of the pinned bins tree (real files below /usr and /etc, no /var), license and record, enabled by image-shipped .wants links (a preset alone would not enable it on an
+# updated system), no RUN, nothing but the allowed COPY sources
+for _l in ("COPY --from=binaries /pcp/root/ /",
+           "COPY --from=binaries /pcp/LICENSES/ /usr/share/licenses/dakota-layers-pcp/",
+           "COPY --from=binaries /pcp/SOURCE /pcp/BUILDINFO /usr/share/licenses/dakota-layers-pcp/"):
+    if not re.search("^" + re.escape(_l) + "$", _fin, re.M):
+        fail(f"Containerfile: the final stage must contain: {_l}")
+for _m in re.findall(r"^COPY --from=binaries (/pcp/\S+)", _fin, re.M):
+    if not re.fullmatch(r"/pcp/(root/|LICENSES/|SOURCE)", _m):
+        fail(f"Containerfile: unexpected pcp COPY source {_m} (nothing below /var, and only root, LICENSES, SOURCE, BUILDINFO)")
+if re.search(r"^COPY .*\s/var(/|\s|$)", _fin, re.M):
+    fail("Containerfile: nothing may be copied to /var (bootc does not apply /var from the image; pcp's tmpfiles.d recreates it)")
+if not re.search(r"^ARG BINS_TAG=20\d{6}-[0-9a-f]{7}$", _cft, re.M) or not re.search(r"^ARG BINS_DIGEST=sha256:[0-9a-f]{64}$", _cft, re.M):
+    fail("Containerfile: BINS_TAG must be <date>-<sha7> and BINS_DIGEST sha256:<64 hex>")
+_wants = {"multi-user.target.wants": ("pmcd.service", "pmlogger.service"), "timers.target.wants": ("pmlogger_check.timer", "pmlogger_daily.timer")}
+for _d, _us in _wants.items():
+    for _u in _us:
+        _lnk = root / "system_files/usr/lib/systemd/system" / _d / _u
+        if not _lnk.is_symlink() or os.readlink(_lnk) != f"../{_u}":
+            fail(f"system_files: {_d}/{_u} must be a symlink to ../{_u} (pcp is enabled by default through image-shipped .wants links)")
+if list((root / "system_files").rglob("*pcp*.preset")) or list((root / "system_files").rglob("pcp*")) or (root / "system_files/var").exists():
+    fail("system_files: pcp comes from the bins tree; no pcp file, preset or /var in system_files")
+print("ok pcp install: pin format, COPY lines, enablement links, nothing below /var")
+
 # runner cleanup is only a fallback: the cleanup action runs only when the disk check says low, and the free space after the build is reported
 for _wf in ("bins.yml", "build.yml"):
     _y = yaml.safe_load((root / ".github/workflows" / _wf).read_text())
