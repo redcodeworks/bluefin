@@ -84,3 +84,12 @@ scheduler *args:
 steamos-session *args:
     #!/usr/bin/env bash
     exec bash /usr/share/dakota-layers/lib/steamos-session.sh "$@"
+
+# Turn the Cockpit web console (a privileged container, off by default) on or off (--help)
+[group('System')]
+[positional-arguments]
+cockpit *args:
+    #!/usr/bin/env bash
+    d=/usr/share/dakota-layers
+    export OCTARINE_MENU_LIB="$d/lib/menu.sh"
+    exec bash "$d/lib/cockpit.sh" "$@"
