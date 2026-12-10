@@ -59,6 +59,10 @@ Dakota builds its `testing` channel daily and its maintainers promote it to `sta
 weeks apart). This image follows `stable`: it is rebuilt daily, so it picks up whatever `stable` is at that moment, and what you get as
 `latest` is that rebuild after my own testing step.
 
+On a machine running this image, Universal Blue's updater (`uupd`, shipped by Dakota) runs four times a day and updates three things
+by itself: the system image (staged, it applies after the next reboot), Homebrew packages and Flatpak apps. Distrobox containers are not
+updated automatically; run `distrobox upgrade --all` now and then. `ujust update` does the system, Flatpak and Homebrew parts by hand.
+
 ## Contributing
 
 This is a personal project. Issues and pull requests are welcome, but they may sit unanswered.
