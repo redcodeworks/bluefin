@@ -541,6 +541,28 @@ else:
                 fail("bins/bst/retry.sh must print the host of the failing attempt")
     print("ok fetch hardening: retry on network errors only (stubs), mirror and alias mapping, BST_PODMAN_ARGS")
 
+# the BuildStream source cache: restore and save in the build job only, SHA-pinned, never saved on a PR or on an exact hit, never touched by the other jobs
+_cj = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
+_cuses = {jn: [st.get("uses", "") for st in j.get("steps", []) if "actions/cache" in st.get("uses", "")] for jn, j in _cj.items()}
+if any(_cuses[jn] for jn in _cj if jn != "build"):
+    fail(f"bins.yml: only the build job may use actions/cache (the signing jobs never restore it), got {_cuses}")
+_cb = [st for st in _cj["build"]["steps"] if "actions/cache" in st.get("uses", "")]
+if [st["uses"].split("@")[0] for st in _cb] != ["actions/cache/restore", "actions/cache/save"] or not all(re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}( # v[0-9.]+)?", st["uses"]) or re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}", st["uses"]) for st in _cb):
+    fail(f"bins.yml: the build job needs actions/cache/restore then actions/cache/save, each pinned by a full commit SHA, got {[st.get('uses') for st in _cb]}")
+else:
+    _csave = _cb[1]
+    _cif = str(_csave.get("if", ""))
+    for _need in ("always()", "github.event_name != 'pull_request'", "cache-hit != 'true'", "save == 'true'"):
+        if _need not in _cif:
+            fail(f"bins.yml: the cache save step's `if` lacks {_need}")
+    if _cb[0]["with"]["path"] != _csave["with"]["path"] or "bins/bst/project.conf" not in _cb[0]["with"]["key"] or "bins/bst/elements/**" not in _cb[0]["with"]["key"] or "restore-keys" not in _cb[0]["with"]:
+        fail("bins.yml: the cache key must hash bins/bst/project.conf and bins/bst/elements/** and have a restore-keys prefix; restore and save must use the same path")
+    if "/tmp/bstwork/cache/sources" != _csave["with"]["path"] or "cache/cas" in str(_cb) or "cache/artifacts" in str(_cb):
+        fail("bins.yml: only BuildStream's sources directory is cached (the content store is about 9.5 GB, over what one cache entry should be)")
+    if "pull_request" in _triggers("bins.yml"):
+        fail("bins.yml: no pull_request trigger")
+print("ok bst source cache: restore/save in the build job only, SHA-pinned, no save on PRs or exact hits")
+
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
     try:
