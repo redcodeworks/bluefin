@@ -35,9 +35,14 @@ export SYSTEMD_SYSTEMUNITDIR=/usr/lib/systemd/system SYSTEMD_TMPFILESDIR=/usr/li
     --with-python3=no --with-perl=no --with-qt=no --with-qt3d=no --with-selinux=no --with-dstat-symlink=no --with-static-probes=no \
     --with-infiniband=no --with-perfevent=no --with-pmdagfs2=no --with-pmdastatsd=no --with-pmdabpf=no --with-pmdabpftrace=no \
     --with-pmdamongodb=no --with-pmdamysql=no --with-pmdanutcracker=no --with-pmdasnmp=no
-make SUBDIRS="vendor src" -j"$(nproc)" default_pcp
+# Only vendor and src are built and installed (no qa, man, html, images, build, debian). SUBDIRS must NOT go on the make command line: a command-line variable reaches the sub-makes
+# through MAKEFLAGS and src/GNUmakefile then looks for a `vendor` target (first build, 2026-12-10). So the top-level GNUmakefile itself is edited: its SUBDIRS is `vendor src`, then
+# `SUBDIRS += qa` (inside an ifneq) and `SUBDIRS += man html images build debian`; both additions go.
+sed -i -e '/^SUBDIRS += qa$/d' -e '/^SUBDIRS += man html images build debian$/d' GNUmakefile
+[[ "$(grep -c '^SUBDIRS' GNUmakefile)" == 1 && "$(sed -n 's/^SUBDIRS = //p' GNUmakefile)" == "vendor src" ]] || { echo "build.sh: the top-level GNUmakefile SUBDIRS is not exactly 'vendor src' after the edit:" >&2; grep -n SUBDIRS GNUmakefile >&2; exit 1; }
+make -j"$(nproc)" default_pcp
 rm -rf "${dest}" install.tmpfiles install.manifest
-DIST_ROOT="${dest}" NO_CHOWN=true DIST_TMPFILES="${PWD}/install.tmpfiles" DIST_MANIFEST="${PWD}/install.manifest" make SUBDIRS="vendor src" install_pcp
+DIST_ROOT="${dest}" NO_CHOWN=true DIST_TMPFILES="${PWD}/install.tmpfiles" DIST_MANIFEST="${PWD}/install.manifest" make install_pcp
 [[ -s install.tmpfiles && -s install.manifest ]] || { echo "build.sh: install-sh recorded no tmpfiles or manifest lines" >&2; exit 1; }
 
 # ---- the allow-list

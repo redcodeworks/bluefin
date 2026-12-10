@@ -6,6 +6,9 @@ name: Build container image
 # daily schedule (runs on main only, the default branch) and manual dispatch: rebuild, push as `latest` + `<date>`, sign;
 #   this is what picks up a new Dakota `:stable`. The scheduled run SKIPS the build (and so the push and the signing) when the
 #   digest of Dakota's `:stable` equals the base-digest label of the current `latest`; manual dispatch and pushes always build.
+# A push to `testing` that changes ONLY bins/, builder/ or their two workflows skips `Build and push image` and `Sign image` (the Containerfile copies the PINNED
+#   dakota-bins digest, so such a push cannot change the image). The workflow still starts on every push (no `paths:` filter: the main ruleset requires those two checks on the
+#   testing tip, and a filtered-out workflow would leave them pending); a job skipped by its `if` reports as passed. Every other push, and the schedule, dispatch and main, build.
 # Pull requests run the fast checks in test.yml and require-testing-branch.yml, no image build.
 on:
   schedule:
@@ -32,7 +35,35 @@ jobs:
     outputs:
       base_digest: ${{ steps.base.outputs.base_digest }}
       skip: ${{ steps.base.outputs.skip }}
+      bins_only: ${{ steps.range.outputs.bins_only }}
     steps:
+      # full history: the pushed range before..sha can be several commits and merge commits
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Did a push to testing change only bins/ and builder/ files? (then the image cannot change)
+        id: range
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -uo pipefail
+          echo "bins_only=false" >> "$GITHUB_OUTPUT"
+          # only a push to testing may skip; schedule, dispatch and every push to main build
+          if [ "${EVENT}" != push ] || [ "${REF}" != refs/heads/testing ]; then echo "building: ${EVENT} on ${REF}"; exit 0; fi
+          # a new branch (all-zero before), a missing before or a force-push that dropped it: cannot diff, build
+          if [[ ! "${BEFORE}" =~ ^[0-9a-f]{40}$ ]] || [[ "${BEFORE}" =~ ^0+$ ]] || ! git cat-file -e "${BEFORE}^{commit}" 2> /dev/null; then echo "building: no usable before commit (${BEFORE:-none})"; exit 0; fi
+          files=$(git diff --name-only "${BEFORE}" "${SHA}") || { echo "building: git diff failed"; exit 0; }
+          [ -n "${files}" ] || { echo "building: the push changes no file"; exit 0; }
+          echo "changed files in ${BEFORE:0:7}..${SHA:0:7}:"; echo "${files}"
+          others=$(grep -vE '^(bins/|builder/|\.github/workflows/(bins|builder)\.yml$)' <<<"${files}" || true)
+          if [ -n "${others}" ]; then echo "building: files outside bins/builder:"; echo "${others}"; exit 0; fi
+          echo "bins_only=true" >> "$GITHUB_OUTPUT"
+          echo "::notice::skipping the image build: the push changes only bins/builder files, the image pins the dakota-bins digest"
+          echo "Skipped: bins/builder-only push (${BEFORE:0:7}..${SHA:0:7})" >> "${GITHUB_STEP_SUMMARY}"
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -118,7 +149,7 @@ jobs:
   build:
     name: Build and push image
     needs: [promote, check]
-    if: ${{ !cancelled() && needs.check.result == 'success' && needs.promote.outputs.promoted != 'true' && needs.check.outputs.skip != 'true' }}
+    if: ${{ !cancelled() && needs.check.result == 'success' && needs.promote.outputs.promoted != 'true' && needs.check.outputs.skip != 'true' && needs.check.outputs.bins_only != 'true' }}
     runs-on: ubuntu-latest
     permissions:
       contents: read

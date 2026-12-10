@@ -55,6 +55,38 @@ for _what, _ok in (
         fail(f"build.yml/Containerfile: skip-unchanged-base logic is missing {_what}")
 print("ok skip-unchanged-base logic")
 
+# bins/builder-only pushes to testing skip the image build, but the workflow must START on every push (the main ruleset requires `Build and push image` and `Sign image` on the testing tip)
+_bt = yaml.safe_load((root / ".github/workflows/build.yml").read_text())
+_bon = _bt.get("on", _bt.get(True))
+if set(_bon.get("push", {})) != {"branches"} or sorted(_bon["push"]["branches"]) != ["main", "testing"]:
+    fail(f"build.yml: the push trigger must be exactly `branches: [main, testing]`, with no paths or paths-ignore filter (required checks would stay pending), got {_bon.get('push')}")
+_rng = [st for st in _jobs["check"].get("steps", []) if st.get("id") == "range"]
+if len(_rng) != 1:
+    fail("build.yml: the check job needs one step with id `range` that decides bins_only")
+else:
+    _rr = _rng[0]["run"]
+    for _what, _ok in (
+        ("bins_only as an output of the check job", "bins_only" in _jobs["check"].get("outputs", {})),
+        ("full history for the diff", any(st.get("with", {}).get("fetch-depth") == 0 for st in _jobs["check"]["steps"])),
+        ("only a push to testing may skip", '[ "${EVENT}" != push ] || [ "${REF}" != refs/heads/testing ]' in _rr),
+        ("build on a new branch or missing before", "^0+$" in _rr and "git cat-file -e" in _rr),
+        ("the whole pushed range diffed", 'git diff --name-only "${BEFORE}" "${SHA}"' in _rr),
+        ("the bins/builder file set and nothing else", "^(bins/|builder/|\\.github/workflows/(bins|builder)\\.yml$)" in _rr),
+        ("build when the range changes no file", "changes no file" in _rr),
+    ):
+        if not _ok:
+            fail(f"build.yml: the bins-only decision lacks {_what}")
+if "needs.check.outputs.bins_only != 'true'" not in _bc:
+    fail("build.yml: the build job's `if` must skip when needs.check.outputs.bins_only is true")
+if "needs.build.result == 'success'" not in str(_jobs["sign"].get("if", "")):
+    fail("build.yml: sign must be skipped when build is skipped (needs.build.result == 'success')")
+if _jobs["build"].get("name") != "Build and push image" or _jobs["sign"].get("name") != "Sign image":
+    fail("build.yml: the job names `Build and push image` and `Sign image` are required checks and must not change")
+for _ev in ("schedule", "workflow_dispatch"):
+    if _ev not in _bon:
+        fail(f"build.yml: the {_ev} trigger must stay (always builds)")
+print("ok bins-only skip: push trigger unfiltered, job-level if, check names unchanged")
+
 # bins.yml: jobs behind a possibly skipped job need an explicit condition (same trap as the sign job above)
 _bins = yaml.safe_load((root / ".github/workflows/bins.yml").read_text())["jobs"]
 for _job, _need in (("build", "needs.plan.result"), ("assemble", "needs.build.result"), ("sign", "needs.assemble.result")):
