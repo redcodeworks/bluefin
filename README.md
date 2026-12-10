@@ -56,7 +56,7 @@ Dakota's system files are read-only and it has no package manager, so programs c
 ## Updates
 
 Dakota builds its `testing` channel daily and its maintainers promote it to `stable` on demand, so stable releases arrive irregularly (days to
-weeks apart). This image follows `stable`: it is rebuilt daily, so it picks up whatever `stable` is at that moment, and what you get as
+weeks apart). This image follows `stable`: it is checked daily and rebuilt only when `stable` has changed, so it picks up a new `stable` within a day, and what you get as
 `latest` is that rebuild after my own testing step.
 
 On a machine running this image, Universal Blue's updater (`uupd`, shipped by Dakota) runs four times a day and updates three things

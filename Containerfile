@@ -41,6 +41,8 @@ RUN mkdir -p /out/etc/firewalld /out/etc/pam.d \
 
 FROM base
 ARG GIT_SHA=unknown
+# digest of the base the build resolved (set by CI); the scheduled run compares it with Dakota's current stable to skip needless rebuilds
+ARG BASE_DIGEST=unknown
 COPY system_files/ /
 COPY --from=scx /out/ /
 # the gamemode daemon side (usr/bin/gamemoded, helpers, user unit, D-Bus service, polkit, sysusers.d, example ini) from the signed dakota-bins image, plus license and record
@@ -52,4 +54,5 @@ COPY cosign.pub /etc/pki/containers/redcodeworks-dakota-layers.pub
 COPY --from=policy /out/policy.json /etc/containers/policy.json
 LABEL org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers" \
       org.opencontainers.image.description="Kevin's local layer on Bluefin Dakota" \
-      io.redcodeworks.dakota-layers.revision="${GIT_SHA}"
+      io.redcodeworks.dakota-layers.revision="${GIT_SHA}" \
+      io.redcodeworks.dakota-layers.base-digest="${BASE_DIGEST}"
