@@ -401,38 +401,6 @@ if "extest" in _bst_comps:
 if not (root / "bins/bst/track.sh").is_file() or (root / "bins/bst/gen-cargo-refs.py").exists():
     fail("bins/bst/track.sh must exist (and the cargo2 generator gen-cargo-refs.py must not: the cargo source tracks itself)")
 print("ok rust components: cargo source after git, offline build, schedulers list, track.sh")
-# niri (SPIKE, removable with one revert): compositor and session files, Rust; source archive and vendored-dependencies asset, both pinned by sha256
-if "niri" in _bst_comps:
-    _nu = dict(l.split("=", 1) for l in (root / "bins/niri/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
-    if _nu.get("UPSTREAM_REPO") != "niri-wm/niri" or not re.fullmatch(r"v\d+\.\d+(\.\d+)?", _nu.get("UPSTREAM_TAG", "")) or not re.fullmatch(r"[0-9a-f]{40}", _nu.get("UPSTREAM_COMMIT", "")):
-        fail(f"bins/niri/upstream.env: expected niri-wm/niri, a vX.Y tag and a 40-hex commit, got {_nu}")
-    _nel = _elements["niri"]
-    _ns = _nel["sources"]
-    _nurl = "github:niri-wm/niri/archive/refs/tags/" + _nu.get("UPSTREAM_TAG", "?") + ".tar.gz"
-    _vurl = "github:niri-wm/niri/releases/download/" + _nu.get("UPSTREAM_TAG", "?") + "/niri-" + _nu.get("UPSTREAM_TAG", "?").lstrip("v") + "-vendored-dependencies.tar.xz"
-    if [s_["kind"] for s_ in _ns] != ["tar", "tar"] or _ns[0].get("url") != _nurl or _ns[1].get("url") != _vurl or _ns[1].get("base-dir") != "" \
-            or not all(re.fullmatch(r"[0-9a-f]{64}", s_.get("ref", "")) for s_ in _ns):
-        fail(f"bins/bst/elements/niri.bst: sources must be the release source archive and the vendored-dependencies asset of the tag in upstream.env, each pinned by sha256 (no git source: niri's LFS files break it), got {_ns}")
-    _nc = _cmds(_nel)
-    for _need in ("cargo build --release --frozen --offline -p niri", 'rev = "ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef"', 'replace-with = "vendored-sources"', 'directory = "vendor"', "toolchain.txt", "usr/bin/niri-session", "niri-portals.conf"):
-        if _need not in _nc:
-            fail(f"bins/bst/elements/niri.bst lacks {_need}")
-    if "git-crates" in (root / "bins/bst/elements/niri.bst").read_text() or "git-crates" in (root / "bins/bst/track.sh").read_text():
-        fail("niri uses the vendored-dependencies asset: no git-crates handling (no dead code)")
-    _np = (root / "bins/niri/postprocess.sh").read_text()
-    for _need in ("usr/bin/niri", "usr/share/wayland-sessions/niri.desktop", "MAX_GLIBC", "RPATH", "-perm /6000", "needs:", "BUILDINFO_TOOLCHAIN_FILE"):
-        if _need not in _np:
-            fail(f"bins/niri/postprocess.sh lacks {_need}")
-    for _d in ("libdisplay-info", "libseat"):
-        if not (root / "bins/bst/elements/niri" / f"{_d}.bst").is_file() or f"niri/{_d}.bst" not in "\n".join(_nel.get("build-depends", [])):
-            fail(f"bins/bst/elements/niri/{_d}.bst must exist and be a build-depends of niri.bst (Dakota has no matching shared copy)")
-        if f"components/{_d}.bst" in "\n".join(_nel.get("depends", []) + _nel.get("build-depends", [])):
-            fail(f"niri.bst must not depend on freedesktop-sdk's {_d}: it is linked statically from niri/{_d}.bst")
-    if "public-stacks/buildsystem-make.bst" not in "\n".join(_nel.get("build-depends", [])):
-        fail("bins/bst/elements/niri.bst must build-depend on buildsystem-make (sh and the basic tools; the first replay failed with 'Staged artifacts do not provide command sh')")
-    if "BUILDINFO_TOOLCHAIN_FILE" not in (root / "bins/lib/stage.sh").read_text():
-        fail("bins/lib/stage.sh must support BUILDINFO_TOOLCHAIN_FILE (the sandbox's tool versions, not the CI runner's)")
-    print("ok niri component:", _nu.get("UPSTREAM_TAG"), _nu.get("UPSTREAM_COMMIT", "")[:12], "archive", _ns[0].get("ref", "")[:8], "vendor", _ns[1].get("ref", "")[:8])
 # pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
 # allow-list in allow.txt, nothing below /var shipped
 if "pcp" not in _comps or "pcp" not in _bst_comps:
