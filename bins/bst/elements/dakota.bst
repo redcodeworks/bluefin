@@ -10,6 +10,11 @@ sources:
   ref: a1d710dc4462bb57483be21404d64c51c9961b43
 
 config:
+  # Dakota's elements name their git hosts with aliases of Dakota's own project (include/aliases.yml). Mirrors of THIS project only reach a subproject's sources through a mapping like this:
+  # BuildStream's Project.get_alias_uris delegates the translation of a mapped alias to the parent project (bins/bst/project.conf), and with it the mirrors. Only `gnome` is mapped (the
+  # gnome-build-meta junction source); `map-aliases: identity` would require every alias Dakota uses to exist in our project.
+  aliases:
+    gnome: gnome
   options:
     x86_64_v3: true
     gaming: false

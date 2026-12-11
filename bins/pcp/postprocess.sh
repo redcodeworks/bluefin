@@ -65,6 +65,20 @@ if [[ "${missing}" == 1 ]]; then echo "installed:" >&2; printf '  %s\n' "${all[@
 echo "not shipped (${#skipped[@]} files; the list is for choosing allow.txt entries):"
 printf '  %s\n' "${skipped[@]}" | grep -v -E '^  (usr/share/(man|doc)|usr/include|var/)' || true
 
+# no Python TOOL may ship by accident: a shipped non-ELF file that starts with a python shebang (pmrep, pmpython, pcp2*, the Python PMDAs ...) fails the build; list it under `no` in allow.txt
+# (the modules of the Python bindings are not scripts: they have no shebang)
+pyscripts=()
+for f in "${shipped[@]}"; do
+    [[ -f "${dest}/${f}" && ! -L "${dest}/${f}" ]] || continue
+    [[ "${f}" != usr/lib/python3.*/site-packages/* ]] || continue
+    if head -c 200 "${dest}/${f}" 2> /dev/null | head -n1 | grep -qaE '^#!.*(python|pmpython)'; then pyscripts+=("${f}"); fi
+done
+if [[ ${#pyscripts[@]} -gt 0 ]]; then
+    echo "postprocess.sh: python scripts would ship (the Python tools are not part of this component; add a no line to allow.txt for each):" >&2
+    printf '  %s\n' "${pyscripts[@]}" >&2
+    exit 1
+fi
+
 # strip the shipped ELF files in the artifact tree (a private copy of the checkout), before they are copied
 command -v strip > /dev/null || { echo "postprocess.sh: strip is not installed" >&2; exit 1; }
 for f in "${shipped[@]}"; do
