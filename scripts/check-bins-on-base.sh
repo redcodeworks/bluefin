@@ -9,6 +9,7 @@
 #   - every ELF file of the tree (found by the ELF magic, data files and scripts are skipped: ldd exits 1 on them) is ldd'ed; any `not found` fails (LD_LIBRARY_PATH holds the
 #     pcp library directory, as in bins.yml, because the pcp tools find libpcp next to them)
 #   - pcp (when the pinned image has it): check-conf-progs.sh on the staged pcp.conf (every PCP_*_PROG path exists in the base) and `pminfo -V` with PCP_CONF
+#   - pcp Python 3 bindings (when the tree has usr/lib/python3*/site-packages/pcp): `import cpmapi; from pcp import pmapi` with PYTHONPATH on that directory (what Cockpit's bridge does)
 #   - scx: the first scx_* --version; gamemode: gamemoded --version
 # Components the pinned image does not have (an older bins image) are skipped with a note.
 set -uo pipefail
@@ -37,6 +38,13 @@ if [[ "${1:-}" == --inside ]]; then
         if [[ -n "${confprogs}" && -x "${confprogs}" ]]; then "${confprogs}" "${tree}/pcp/root/etc/pcp.conf" || { echo "::error::a program named in the pinned pcp.conf is missing in this base"; bad=1; }
         else echo "::notice::no check-conf-progs.sh given: the pcp.conf programs are not checked"; fi
         PCP_CONF="${tree}/pcp/root/etc/pcp.conf" "${tree}/pcp/root/usr/bin/pminfo" -V || { echo "::error::pminfo -V does not run on this base"; bad=1; }
+        pysp=$(ls -d "${tree}"/pcp/root/usr/lib/python3*/site-packages 2> /dev/null | head -n1 || true)
+        if [[ -n "${pysp}" && -d "${pysp}/pcp" ]]; then
+            # pmapi.py loads libpcp with ctypes.util.find_library("pcp"), which reads the ld.so cache. On the booted image ldconfig.service rebuilds that cache once per
+            # boot (verified in the base: always-ldconfig.conf), here the tree is only mounted, so the lookup falls back to the staged library (the cache is not touched).
+            pcpso=$(ls "${pcplib}"/libpcp.so.* 2> /dev/null | sort -V | tail -n1 || true)
+            PYTHONPATH="${pysp}" PCPSO="${pcpso}" python3 -c 'import os, ctypes.util as u; f = u.find_library; u.find_library = lambda n: f(n) or (os.environ["PCPSO"] if n == "pcp" else None); import cpmapi; from pcp import pmapi' || { echo "::error::the pcp Python bindings do not import on this base (python3 version or libpcp)"; bad=1; }
+        else echo "::notice::the pinned pcp has no Python bindings: skipped"; fi
     else
         echo "::notice::the pinned dakota-bins has no pcp: skipped"
     fi

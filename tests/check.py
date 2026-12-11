@@ -459,24 +459,28 @@ else:
     if _pel["kind"] != "manual" or _pel["sources"][0].get("ref") != _pe.get("UPSTREAM_COMMIT") or _pel["sources"][0]["url"] != "github:performancecopilot/pcp.git":
         fail("bins/bst/elements/pcp.bst: the source must be performancecopilot/pcp at the commit of bins/pcp/upstream.env")
     _pcmd = "\n".join(str(x) for k in ("configure-commands", "build-commands", "install-commands") for x in _pel["config"][k])
-    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=no", "--with-perl=no", "--with-qt=no", "--with-selinux=no", "--with-systemd=yes",
+    for _need in ("DIST_ROOT=", "NO_CHOWN=true", "DIST_TMPFILES=", "DIST_MANIFEST=", "install_pcp", "--with-python3=yes", "--with-perl=no", "--with-qt=no", "--with-selinux=no", "--with-systemd=yes",
                   "--with-secure-sockets=yes", "--libdir=/usr/lib/x86_64-linux-gnu", "SYSTEMD_SYSTEMUNITDIR=", "usr/share/dakota-bins/pcp-record", "-e '/^SUBDIRS += qa$/d'", "make -j"):
         if _need not in _pcmd:
             fail(f"bins/bst/elements/pcp.bst lacks {_need}")
     if "SUBDIRS=" in _pcmd or "ac_cv_lib_inih" in _pcmd:
         fail("bins/bst/elements/pcp.bst: SUBDIRS must not go on the make command line, and the system inih is used (no ac_cv_lib_inih override)")
-    for _dep in ("components/openssl.bst", "components/cyrus-sasl.bst", "components/inih.bst", "components/systemd-libs.bst"):
+    for _dep in ("components/openssl.bst", "components/cyrus-sasl.bst", "components/inih.bst", "components/systemd-libs.bst", "components/python3.bst"):
         if f"dakota.bst:freedesktop-sdk.bst:{_dep}" not in _pel["depends"]:
             fail(f"bins/bst/elements/pcp.bst must depend on {_dep} of Dakota's freedesktop-sdk")
+    if "dakota.bst:freedesktop-sdk.bst:components/python3-setuptools.bst" not in _pel["build-depends"]:
+        fail("bins/bst/elements/pcp.bst must build-depend on python3-setuptools (the Python bindings are built by setup.py)")
+    if any("python" in _k[1] and _k[0] != "no" and "site-packages" not in _k[1] for _k in [tuple(l.split("#", 1)[0].split()[:2]) for l in (root / "bins/pcp/allow.txt").read_text().splitlines() if l.split("#", 1)[0].strip()]):
+        fail("bins/pcp/allow.txt: no Python tool may be listed (only the modules below usr/lib/python3.14/site-packages)")
     _pp = (root / "bins/pcp/postprocess.sh").read_text()
     for _need in ("MAX_GLIBC", "RPATH", "RUNPATH", "-perm /6000", "sysusers.d/pcp.conf", "tmpfiles.d/pcp.conf", "outside usr/ and etc/", "pcp-record", "strip --strip-unneeded",
-                  "pcp-COPYING", "pcp-copyright"):
+                  "pcp-COPYING", "pcp-copyright", "python scripts would ship"):
         if _need not in _pp:
             fail(f"bins/pcp/postprocess.sh lacks {_need}")
     if "inih-LICENSE" in _pp or "./configure" in _pp:
         fail("bins/pcp/postprocess.sh: no configure here (BuildStream builds), and no inih license (the system inih is linked, not vendored)")
     _lb = (root / "bins/bst/local-build.sh").read_text()
-    for _need in ("--privileged --device /dev/fuse", "bst --no-interactive --on-error continue build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
+    for _need in ("--privileged --device /dev/fuse", "--on-error continue build", "artifact checkout --deps none", "postprocess.sh", "PODMAN"):
         if _need not in _lb:
             fail(f"bins/bst/local-build.sh lacks {_need}")
     _kinds = []
@@ -489,12 +493,25 @@ else:
             fail(f"bins/pcp/allow.txt: bad line {_l!r} (kind req|opt|no, a relative pattern, nothing below var/)")
         _kinds.append(tuple(_kp))
     for _need in ("usr/lib/x86_64-linux-gnu/libpcp.so.4", "usr/libexec/pcp/bin/pmcd", "usr/libexec/pcp/bin/pmlogger", "usr/bin/pminfo", "usr/lib/systemd/system/pmcd.service",
-                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf", "usr/bin/pmlogger", "usr/lib/x86_64-linux-gnu/libpcp_web.so.1"):
+                  "usr/lib/systemd/system/pmlogger.service", "etc/pcp.conf", "usr/bin/pmlogger", "usr/lib/x86_64-linux-gnu/libpcp_web.so.1",
+                  "usr/lib/python3.14/site-packages/pcp/pmapi.py", "usr/lib/python3.14/site-packages/cpmapi.cpython-314-x86_64-linux-gnu.so"):
         if ("req", _need) not in _kinds:
             fail(f"bins/pcp/allow.txt must require {_need}")
     for _unwanted in ("pmie", "pmproxy"):
         if ("no", f"*/{_unwanted}*") not in _kinds:
             fail(f"bins/pcp/allow.txt must exclude {_unwanted}")
+    _noset = {k[1] for k in _kinds if k[0] == "no"}
+    _pytools = "buddyinfo dmcache dstat free geolocate iostat ipcs meminfo mpstat netstat nfsiostat numastat pidstat ps rocestat slabinfo ss tapestat uptime verify zoneinfo".split()
+    for _t in _pytools:
+        if f"usr/libexec/pcp/bin/pcp-{_t}" not in _noset:
+            fail(f"bins/pcp/allow.txt: the Python tool pcp-{_t} must be excluded with an exact `no` line")
+    for _need in ("usr/bin/pmiostat", "usr/libexec/pcp/bin/pcp-lvmcache", "etc/pcp/dstat/*", "etc/pcp/pmrep/*", "etc/pcp/pmlogrewrite/nfsclient_migrate.conf", "*.opt-1.pyc", "*.pyo"):
+        if _need not in _noset:
+            fail(f"bins/pcp/allow.txt must exclude {_need}")
+    if any(n.startswith("usr/libexec/pcp/bin/pcp-") and "*" in n for n in _noset):
+        fail("bins/pcp/allow.txt: no pcp-* glob (pcp-atop and pcp-htop are ELF tools that must keep shipping)")
+    if any(k[0] != "no" and (k[1].endswith(".pyo") or "opt-1" in k[1]) for k in _kinds):
+        fail("bins/pcp/allow.txt: only the plain .cpython-314.pyc files may ship, no .opt-1.pyc or .pyo")
     _bw = (root / ".github/workflows/bins.yml").read_text()
     if "check-conf-progs.sh" not in _bw or "LD_LIBRARY_PATH" not in _bw or "/t/pcp/root" not in _bw:
         fail("bins.yml: the assemble job must ldd the pcp files, check the pcp.conf programs and run pminfo in dakota:stable")
@@ -525,6 +542,82 @@ for _f in sorted((root / "bins").rglob("*.sh")):
 if "BEGIN PUBLIC KEY" not in (root / "bins/dakota-bins.pub").read_text():
     fail("bins/dakota-bins.pub is not a public key")
 print("ok bins:", _comps)
+
+# fetch hardening: retry of network errors only, a GitHub mirror for gitlab.gnome.org through the junction alias mapping, a test hook for the podman arguments
+_pjc = yaml.safe_load((root / "bins/bst/project.conf").read_text())
+if _pjc.get("aliases", {}).get("gnome") != "https://gitlab.gnome.org/GNOME/" or {"name": "github-gnome", "aliases": {"gnome": ["https://github.com/GNOME/"]}} not in _pjc.get("mirrors", []):
+    fail("bins/bst/project.conf: the alias gnome (gitlab.gnome.org/GNOME) and its GitHub mirror are required")
+if yaml.safe_load((root / "bins/bst/elements/dakota.bst").read_text())["config"].get("aliases") != {"gnome": "gnome"}:
+    fail("bins/bst/elements/dakota.bst: the junction must map Dakota's alias gnome to ours (config aliases gnome: gnome), or the mirror never reaches Dakota's sources")
+_lbs = (root / "bins/bst/local-build.sh").read_text()
+if '"${here}/retry.sh"' not in _lbs or "BST_PODMAN_ARGS" not in _lbs:
+    fail("bins/bst/local-build.sh must run podman through retry.sh and pass BST_PODMAN_ARGS to `podman run`")
+_rsh = root / "bins/bst/retry.sh"
+if not os.access(_rsh, os.X_OK):
+    fail("bins/bst/retry.sh must exist and be executable")
+else:
+    with tempfile.TemporaryDirectory() as _td:
+        _cnt = pathlib.Path(_td) / "n"
+        _stub = pathlib.Path(_td) / "stub.sh"
+        _stub.write_text(f'#!/bin/sh\nn=$(cat {_cnt} 2>/dev/null || echo 0); n=$((n+1)); echo $n > {_cnt}\ncase "$MODE" in\n'
+                         f'  503) if [ "$n" -le "$FAILS" ]; then echo "FAILURE failed to fetch: unexpected http resp 503 for https://gitlab.gnome.org/GNOME/gnome-build-meta.git/info/refs"; exit 255; fi; echo built ;;\n'
+                         f'  compile) echo "error[E0425]: cannot find value in this scope"; exit 101 ;;\n  lfs) echo "Failed to checkout git ref abc"; exit 255 ;;\nesac\n')
+        _stub.chmod(0o755)
+        _env = {"PATH": "/usr/bin:/bin", "RETRY_BASE_SLEEP": "0"}
+        for _mode, _fails, _want_rc, _want_n in (("503", "2", 0, 3), ("503", "1000", 255, 5), ("compile", "0", 101, 1), ("lfs", "0", 255, 1)):
+            _cnt.write_text("0")
+            _r = subprocess.run([str(_rsh), str(_stub)], capture_output=True, text=True, env={**_env, "MODE": _mode, "FAILS": _fails})
+            if _r.returncode != _want_rc or _cnt.read_text().strip() != str(_want_n):
+                fail(f"bins/bst/retry.sh mode {_mode}/{_fails}: expected exit {_want_rc} after {_want_n} run(s), got {_r.returncode} after {_cnt.read_text().strip()}: {_r.stderr}")
+            if _mode == "503" and "gitlab.gnome.org" not in _r.stderr:
+                fail("bins/bst/retry.sh must print the host of the failing attempt")
+    print("ok fetch hardening: retry on network errors only (stubs), mirror and alias mapping, BST_PODMAN_ARGS")
+
+# the BuildStream caches: the sources directory and the artifacts of OUR elements, each with its own restore and save, in the build job only, SHA-pinned, never saved on a PR, never touched by the signing jobs
+_bwtext = (root / ".github/workflows/bins.yml").read_text()
+_cj = yaml.safe_load(_bwtext)["jobs"]
+_cuses = {jn: [st.get("uses", "") for st in j.get("steps", []) if "actions/cache" in st.get("uses", "")] for jn, j in _cj.items()}
+if any(_cuses[jn] for jn in _cj if jn != "build"):
+    fail(f"bins.yml: only the build job may use actions/cache (the signing jobs never restore it), got {_cuses}")
+_cb = [st for st in _cj["build"]["steps"] if "actions/cache" in st.get("uses", "")]
+if [st["uses"].split("@")[0] for st in _cb] != ["actions/cache/restore", "actions/cache/restore", "actions/cache/save", "actions/cache/save"] \
+        or not all(re.fullmatch(r"actions/cache/(restore|save)@[0-9a-f]{40}( # v[0-9.]+)?", st["uses"]) for st in _cb):
+    fail(f"bins.yml: the build job needs restore (sources), restore (artifacts), save (sources), save (artifacts) of actions/cache, each pinned by a full commit SHA, got {[st.get('uses') for st in _cb]}")
+else:
+    _by_path = {}
+    for st in _cb:
+        _by_path.setdefault(st["with"]["path"], {})[st["uses"].split("@")[0].split("/")[-1]] = st
+    if set(_by_path) != {"/tmp/bstwork/cache/sources", "/tmp/bstartifacts"} or any(set(v) != {"restore", "save"} for v in _by_path.values()):
+        fail("bins.yml: the caches are /tmp/bstwork/cache/sources and /tmp/bstartifacts (our artifact store), each with a restore and a save step; the content store of the toolchain is never cached")
+    for _path, _pair in _by_path.items():
+        _save, _rest = _pair["save"], _pair["restore"]
+        _cif = str(_save.get("if", ""))
+        for _need in ("always()", "github.event_name != 'pull_request'", "save == 'true'"):
+            if _need not in _cif:
+                fail(f"bins.yml: the save step for {_path} lacks {_need} in its `if`")
+        if "restore-keys" not in _rest["with"]:
+            fail(f"bins.yml: the restore of {_path} needs a restore-keys prefix")
+    _srcs, _arts = _by_path["/tmp/bstwork/cache/sources"], _by_path["/tmp/bstartifacts"]
+    if "cache-hit != 'true'" not in str(_srcs["save"].get("if", "")) or "bins/bst/project.conf" not in _srcs["restore"]["with"]["key"] or "bins/bst/elements/**" not in _srcs["restore"]["with"]["key"]:
+        fail("bins.yml: the sources cache is saved only without an exact hit, and keyed by the hash of bins/bst/project.conf and bins/bst/elements/**")
+    # the artifacts are a TRUST decision (a restored artifact is not checked against a pin, and the output is signed): saved only by a run on testing, only when something new was built, under 1.5 GiB
+    if "github.ref == 'refs/heads/testing'" not in str(_arts["save"].get("if", "")):
+        fail("bins.yml: the artifact store is saved only by a run on the testing branch (never a PR, never a feature branch)")
+    if "run_id" not in _arts["save"]["with"]["key"] or "run_id" not in _arts["restore"]["with"]["key"] or "fresh_build" not in str(_arts["restore"].get("if", "")):
+        fail("bins.yml: the artifact keys must be per run (restore-keys picks the newest) and the restore must honour the fresh_build input")
+    _sz = "\n".join(str(st.get("run", "")) for st in _cj["build"]["steps"] if st.get("id") == "bstartsize")
+    if "1536" not in _sz or "nothing new was built" not in _sz or "gh cache delete" not in _sz:
+        fail("bins.yml: the artifact store size cap (1.5 GiB), the nothing-new skip and the reset hint belong in the `Prepare the artifact store for saving` step")
+    if "fresh_build" not in str(_triggers("bins.yml")["workflow_dispatch"]):
+        fail("bins.yml: workflow_dispatch needs the fresh_build input (a from-scratch build)")
+    if "BST_ARTIFACT_STORE: /tmp/bstartifacts" not in _bwtext:
+        fail("bins.yml: the build step must pass BST_ARTIFACT_STORE to local-build.sh")
+    if "pull_request" in _triggers("bins.yml"):
+        fail("bins.yml: no pull_request trigger")
+_lb2 = (root / "bins/bst/local-build.sh").read_text()
+if "BST_ARTIFACT_STORE" not in _lb2 or "artifact-server.py" not in _lb2 or "artifact push --deps none --artifact-remote" not in _lb2 or not os.access(root / "bins/bst/artifact-server.py", os.X_OK):
+    fail("bins/bst/local-build.sh must start bins/bst/artifact-server.py as a push remote when BST_ARTIFACT_STORE is set")
+print("ok bst caches: sources and our artifacts, build job only, SHA-pinned, no save on PRs, artifacts only from testing, size cap, fresh_build input")
 
 # scripts compile
 for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob("*.py")):
@@ -865,7 +958,7 @@ for _wf in ("bins.yml", "build.yml"):
 # no Quadlets in this repo (Kevin, 2026-12-09: the data stack lives in the oss-lakehouse repo), with ONE exception (Kevin, 2026-12-10): the Cockpit web service,
 # system_files/usr/share/containers/systemd/cockpit-ws.container (host administration). Any other .container, .pod, .kube, .volume or .network file fails.
 _cockpit_q = "system_files/usr/share/containers/systemd/cockpit-ws.container"
-_qx = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and p.suffix in (".container", ".pod", ".volume", ".network", ".kube")]
+_qx = [str(p.relative_to(root)) for p in root.rglob("*") if p.is_file() and ".git" not in p.parts and ".bst" not in p.parts and p.suffix in (".container", ".pod", ".volume", ".network", ".kube")]
 _qx += [str(p.relative_to(root)) for p in (root / "system_files").rglob("*") if p.is_file() and "containers/systemd" in p.as_posix()]
 _qx = sorted(set(_qx) - {_cockpit_q})
 if _qx:
@@ -966,4 +1059,23 @@ if not m or m.group(1) != "ghcr.io/projectbluefin/dakota:stable":
 else:
     print("ok base:", m.group(1))
 
+# restored caches are owned by the runner user, the container runs as root: git must trust them (run 48678530720), and the restored dirs are handed to root between the restores and the build
+_lb = (root / "bins/bst/local-build.sh").read_text()
+for _need in ("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", 'GIT_CONFIG_VALUE_0="*"'):
+    if not re.search(r"-e " + re.escape(_need), _lb):
+        fail(f"bins/bst/local-build.sh must pass `-e {_need}` to podman run (git safe.directory for restored caches)")
+_bsteps = _cj["build"]["steps"]
+_names = [st.get("name", "") for st in _bsteps]
+try:
+    _i_r1, _i_r2, _i_ch, _i_b = (_names.index(n) for n in ("Restore the BuildStream source cache", "Restore the BuildStream artifacts of our own elements", "Hand the restored caches to root", "Build all components with BuildStream"))
+    if not (_i_r1 < _i_ch and _i_r2 < _i_ch < _i_b):
+        fail("bins.yml: `Hand the restored caches to root` must come after both restores and before the build")
+    _chrun = _bsteps[_i_ch]["run"]
+    if "chown -R 0:0" not in _chrun or "/tmp/bstwork/cache/sources" not in _chrun or "/tmp/bstartifacts" not in _chrun:
+        fail("bins.yml: the post-restore step must `sudo chown -R 0:0` both /tmp/bstwork/cache/sources and /tmp/bstartifacts")
+except ValueError:
+    fail("bins.yml: the step `Hand the restored caches to root` is missing")
+print("ok cache ownership: safe.directory env and the post-restore chown")
+
 sys.exit(1 if errors else 0)
+
