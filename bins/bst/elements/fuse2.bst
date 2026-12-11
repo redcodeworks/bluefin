@@ -1,7 +1,7 @@
 kind: manual
 
 # libfuse 2.9.9, SHARED LIBRARIES ONLY (libfuse.so.2, libulockmgr.so.1), for type 2 AppImages, which dlopen libfuse.so.2; Dakota ships only libfuse3 (freedesktop-sdk has no libfuse 2
-# element). Built from the release tarball (it carries the generated configure script), pinned by sha256 here and in bins/fuse2/tarball.env (tests/check.py compares them). NOT built:
+# element). Built from the release tarball (it carries the generated configure script), pinned by sha256 below (tests/check.py checks the URL and the digest). NOT built:
 # the setuid fusermount, mount.fuse, ulockmgr_server, udev rules, init scripts (--disable-util), examples. The library runs `fusermount` from PATH, which on Dakota is a symlink to fusermount3.
 
 build-depends:
@@ -27,5 +27,5 @@ config:
 sources:
 - kind: tar
   url: github:libfuse/libfuse/releases/download/fuse-2.9.9/fuse-2.9.9.tar.gz
-  # sha256 of the release asset, computed 2026-12-09; bins/fuse2/tarball.env holds the same value
+  # sha256 of the release asset, computed 2026-12-09
   ref: d0e69d5d608cc22ff4843791ad097f554dd32540ddc9bed7638cc6fea7c1b4b5

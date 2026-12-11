@@ -3,7 +3,7 @@
 #
 #   postprocess.sh <upstream.env> <artifact tree> <out dir>
 #
-# Output (unchanged from the Ubuntu recipe): lib64/libextest.so and, as the same file, lib/x86_64-linux-gnu/libextest.so (no root/ level: the image installer copies these two paths),
+# Output: lib64/libextest.so and, as the same file, lib/x86_64-linux-gnu/libextest.so (no root/ level: the image installer copies these two paths),
 # LICENSES/extest-LICENSE, SOURCE, BUILDINFO. Checks: both files are identical ELF shared objects, no RPATH/RUNPATH, GLIBC_ at most MAX_GLIBC (Dakota 20261207 has 2.44), no setuid; stripped.
 set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

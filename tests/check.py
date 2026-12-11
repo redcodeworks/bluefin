@@ -341,16 +341,14 @@ else:
     _fe = dict(l.split("=", 1) for l in (root / "bins/fuse2/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _fe.get("UPSTREAM_REPO") != "libfuse/libfuse" or not re.fullmatch(r"[0-9a-f]{40}", _fe.get("UPSTREAM_COMMIT", "")) or not _fe.get("UPSTREAM_TAG", "").startswith("fuse-2."):
         fail(f"bins/fuse2/upstream.env: expected libfuse/libfuse, a fuse-2.x tag and a 40-hex commit, got {_fe}")
-    _ft = dict(l.split("=", 1) for l in (root / "bins/fuse2/tarball.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
-    if not re.fullmatch(r"https://github\.com/libfuse/libfuse/releases/download/fuse-2\.[0-9.]+/fuse-2\.[0-9.]+\.tar\.gz", _ft.get("TARBALL_URL", "")) \
-            or not re.fullmatch(r"[0-9a-f]{64}", _ft.get("TARBALL_SHA256", "")):
-        fail(f"bins/fuse2/tarball.env: TARBALL_URL must be a libfuse 2.x release tarball and TARBALL_SHA256 64 hex, got {_ft}")
-    if _fe.get("UPSTREAM_TAG", "").removeprefix("fuse-") not in _ft.get("TARBALL_URL", ""):
-        fail("bins/fuse2: the tarball version differs from the tag in upstream.env")
     _fel = _elements["fuse2"]
     _fsrc = _fel["sources"][0]
-    if _fsrc.get("kind") != "tar" or _fsrc.get("ref") != _ft["TARBALL_SHA256"] or _fsrc.get("url") != "github:" + _ft["TARBALL_URL"].removeprefix("https://github.com/"):
-        fail("bins/bst/elements/fuse2.bst: the tar source must be the release tarball of bins/fuse2/tarball.env with its sha256 as ref")
+    _furl = _fsrc.get("url", "")
+    if _fsrc.get("kind") != "tar" or not re.fullmatch(r"github:libfuse/libfuse/releases/download/fuse-2\.[0-9.]+/fuse-2\.[0-9.]+\.tar\.gz", _furl) \
+            or not re.fullmatch(r"[0-9a-f]{64}", str(_fsrc.get("ref", ""))):
+        fail(f"bins/bst/elements/fuse2.bst: the source must be a tar of a libfuse 2.x release with a 64-hex sha256 as ref, got {_fsrc}")
+    if _fe.get("UPSTREAM_TAG", "").removeprefix("fuse-") not in _furl:
+        fail("bins/fuse2: the tarball version in bins/bst/elements/fuse2.bst differs from the tag in upstream.env")
     for _need in ("--disable-util", "--disable-example", "--disable-static", "--libdir=/usr/lib/x86_64-linux-gnu", "COPYING.LIB"):
         if _need not in _cmds(_fel):
             fail(f"bins/bst/elements/fuse2.bst lacks {_need}")
@@ -364,7 +362,7 @@ else:
     _fa = re.search(r"^files=\((.*)\)$", _fb, re.M)
     if not _fa or re.search(r"fusermount|mount\.fuse|ulockmgr_server|udev|init\.d|bin/", _fa.group(1)):
         fail("bins/fuse2/postprocess.sh: the allow-list must hold the two shared libraries only")
-    print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
+    print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), str(_fsrc.get("ref", ""))[:12])
 # the Rust components: scx and extest, crates vendored by the `cargo` source (ref filled by bins/bst/track.sh), built offline
 _pj_plugins = yaml.safe_load((root / "bins/bst/project.conf").read_text()).get("plugins", [])
 if not any(p.get("origin") == "pip" and "cargo" in p.get("sources", []) and "git" in p.get("sources", []) for p in _pj_plugins):

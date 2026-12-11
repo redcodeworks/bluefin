@@ -3,7 +3,7 @@
 #
 #   postprocess.sh <upstream.env> <artifact tree> <out dir>      (the scheduler list is schedulers.tsv next to this script, or $SCHEDULERS_TSV)
 #
-# Output (unchanged from the Ubuntu recipe): bin/<scheduler>, LICENSES/scx-LICENSE and <scheduler>-LICENSE (where the scheduler's directory has one), SOURCE, BUILDINFO and
+# Output: bin/<scheduler>, LICENSES/scx-LICENSE and <scheduler>-LICENSE (where the scheduler's directory has one), SOURCE, BUILDINFO and
 # schedulers.tsv: one line per scheduler, FOUR tab separated fields, no header, in the order of the source file:  name  binary path  minimum kernel  description
 # (minimum kernel may be empty; the other fields never are). Adding a scheduler is a line in schedulers.tsv plus the name in the `schedulers` variable of the element
 # (tests/check.py compares the two). Checks: every binary is an ELF with no RPATH/RUNPATH and GLIBC_ at most MAX_GLIBC (Dakota 20261207 has 2.44), no setuid; stripped.
