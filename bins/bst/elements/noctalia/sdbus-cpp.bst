@@ -38,6 +38,7 @@ config:
     grep -q '^Requires:' "${pc}" || echo "Requires: ${rp}" >> "${pc}"
     cat "${pc}"
     install -D -m 0644 COPYING "%{install-root}/usr/share/dakota-bins/noctalia-deps/sdbus-cpp-COPYING"
+    install -D -m 0644 COPYING-LGPL-Exception "%{install-root}/usr/share/dakota-bins/noctalia-deps/sdbus-cpp-COPYING-LGPL-Exception"
 
 sources:
 - kind: git

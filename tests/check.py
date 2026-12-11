@@ -465,6 +465,25 @@ if "noctalia" in _bst_comps:
             fail(f"bins/noctalia/postprocess.sh lacks {_need}")
     if "noctalia/root/usr/bin/noctalia" not in (root / ".github/workflows/bins.yml").read_text():
         fail("bins.yml: the ldd check of the assemble job must include noctalia/root/usr/bin/noctalia")
+    # license conditions (Kevin, 2026-12-10): the texts and the pinned sources of every statically linked library travel with the binary
+    _zpp = (root / "bins/noctalia/postprocess.sh").read_text() + (root / "bins/noctalia/upstream.env").read_text()
+    for _d, _pat in (("libsodium", "deps/"), ("sdbus-cpp", "COPYING"), ("libqalculate", "COPYING"), ("md4c", "LICENSE"), ("nlohmann-json", "LICENSE"), ("stb", "LICENSE")):
+        if f"noctalia-deps/{_d}-" not in (root / f"bins/bst/elements/noctalia/{_d}.bst").read_text():
+            fail(f"bins/bst/elements/noctalia/{_d}.bst must install its license text to usr/share/dakota-bins/noctalia-deps/{_d}-*")
+    if "COPYING-LGPL-Exception" not in (root / "bins/bst/elements/noctalia/sdbus-cpp.bst").read_text():
+        fail("sdbus-cpp.bst must ship COPYING-LGPL-Exception with the LGPL text")
+    if '${rec}/deps' not in _zpp or "--license" not in _zpp:
+        fail("bins/noctalia/postprocess.sh must ship the dependency license texts (rec/deps) as --license")
+    for _d in _zdeps:
+        _zdf = yaml.safe_load((root / f"bins/bst/elements/noctalia/{_d}.bst").read_text())["sources"][0]
+        if f'--source "static ' not in _zpp or _zdf["ref"] not in _zpp or _zdf["url"].replace("github:", "https://github.com/").removesuffix(".git") .split("/releases/")[0] not in _zpp:
+            fail(f"bins/noctalia/postprocess.sh must write a SOURCE line (url and pin {_zdf['ref'][:12]}) for the statically linked {_d}")
+    for _d in ("libdisplay-info", "libseat"):
+        _zdf = yaml.safe_load((root / f"bins/bst/elements/niri/{_d}.bst").read_text())["sources"][0]
+        if _zdf["ref"] not in (root / "bins/niri/postprocess.sh").read_text() or f"{_d}-LICENSE" not in (root / "bins/niri/postprocess.sh").read_text():
+            fail(f"bins/niri/postprocess.sh must ship the license and a SOURCE line with the pin for the static {_d}")
+    if "--source" not in (root / "bins/lib/stage.sh").read_text():
+        fail("bins/lib/stage.sh must support --source (extra SOURCE lines)")
     print("ok noctalia component:", _zu.get("UPSTREAM_TAG"), _zu.get("UPSTREAM_COMMIT", "")[:12], "tarball", _zs[0].get("ref", "")[:8], "static deps", ", ".join(_zdeps))
 # pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
 # allow-list in allow.txt, nothing below /var shipped

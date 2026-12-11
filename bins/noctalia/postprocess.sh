@@ -54,6 +54,12 @@ export BUILDINFO_TOOLCHAIN_FILE="${dest}/${rec}/toolchain.txt"
 lic_args=(--license "${rec}/LICENSE:noctalia-LICENSE")
 while IFS= read -r f; do lic_args+=(--license "${f}:$(echo "${f#"${rec}"/}" | tr / -)"); done < <(cd "${dest}" && find "${rec}/third_party" "${rec}/deps" -type f | LC_ALL=C sort)
 "${stage}" --out "${out}" --env "${envfile}" --src "${dest}" "${bin_args[@]}" "${lic_args[@]}" \
+    --source "static libsodium: https://github.com/jedisct1/libsodium/releases/download/1.0.22-RELEASE/libsodium-1.0.22.tar.bz2 1.0.22 (ISC) sha256=51b93737bf62e8549b0e94dce0fba92169e31c8ecc160883460a9bdaa6d2c298" \
+    --source "static sdbus-c++: https://github.com/Kistler-Group/sdbus-cpp v2.4.0 (LGPL-2.1-or-later) commit=83c6786e843795bef1667c178fd387cdafbc5d84" \
+    --source "static libqalculate: https://github.com/Qalculate/libqalculate/releases/download/v5.13.2/libqalculate-5.13.2.tar.gz 5.13.2 (GPL-2.0-or-later) sha256=81af6c54018d5cbc9ce4df5a82c3ffb7b195193d72dcabb904f522b69936f3e6" \
+    --source "static md4c: https://github.com/mity/md4c release-0.5.2 (MIT) commit=729e6b8b320caa96328968ab27d7db2235e4fb47" \
+    --source "static nlohmann_json: https://github.com/nlohmann/json/releases/download/v3.12.0/json.tar.xz 3.12.0 (MIT, header only) sha256=42f6e95cad6ec532fd372391373363b62a14af6d771056dbfc86160e6dfff7aa" \
+    --source "static stb: https://github.com/nothings/stb stb_image_resize2.h and stb_image_write.h (public domain or MIT, header only) commit=904aa67e1e2d1dec92959df63e700b166d5c1022" \
     --info "built: meson release build (system_libraries=false: Luau, fzy, Material Color Utilities and Wuffs vendored by upstream; jemalloc off) with BuildStream against Dakota's freedesktop-sdk; libsodium, sdbus-c++, libqalculate and md4c linked statically" \
     --info "the glibc line above is the host that ran this post-processing; the files link the glibc of the Dakota junction pin (${EXTRA_INFO:-no pin info given})"
 
