@@ -423,6 +423,13 @@ if "niri" in _bst_comps:
     for _need in ("usr/bin/niri", "usr/share/wayland-sessions/niri.desktop", "MAX_GLIBC", "RPATH", "-perm /6000", "needs:", "BUILDINFO_TOOLCHAIN_FILE"):
         if _need not in _np:
             fail(f"bins/niri/postprocess.sh lacks {_need}")
+    for _d in ("libdisplay-info", "libseat"):
+        if not (root / "bins/bst/elements/niri" / f"{_d}.bst").is_file() or f"niri/{_d}.bst" not in "\n".join(_nel.get("build-depends", [])):
+            fail(f"bins/bst/elements/niri/{_d}.bst must exist and be a build-depends of niri.bst (Dakota has no matching shared copy)")
+        if f"components/{_d}.bst" in "\n".join(_nel.get("depends", []) + _nel.get("build-depends", [])):
+            fail(f"niri.bst must not depend on freedesktop-sdk's {_d}: it is linked statically from niri/{_d}.bst")
+    if "public-stacks/buildsystem-make.bst" not in "\n".join(_nel.get("build-depends", [])):
+        fail("bins/bst/elements/niri.bst must build-depend on buildsystem-make (sh and the basic tools; the first replay failed with 'Staged artifacts do not provide command sh')")
     if "BUILDINFO_TOOLCHAIN_FILE" not in (root / "bins/lib/stage.sh").read_text():
         fail("bins/lib/stage.sh must support BUILDINFO_TOOLCHAIN_FILE (the sandbox's tool versions, not the CI runner's)")
     print("ok niri component:", _nu.get("UPSTREAM_TAG"), _nu.get("UPSTREAM_COMMIT", "")[:12], "archive", _ns[0].get("ref", "")[:8], "vendor", _ns[1].get("ref", "")[:8])
