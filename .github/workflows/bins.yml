@@ -250,7 +250,7 @@ jobs:
           set -euo pipefail
           # built against Dakota's own freedesktop-sdk (BuildStream), checked here anyway: every shared library must exist in dakota:stable. A BPF load is not possible in a container: not tried.
           podman pull ghcr.io/projectbluefin/dakota:stable
-          files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* gamemode/root/usr/bin/gamemoded gamemode/root/usr/libexec/* fuse2/root/usr/lib/x86_64-linux-gnu/*.so.*.* | tr '\n' ' ')"
+          files="extest/lib64/libextest.so $(cd bins/out && ls scx/bin/scx_* gamemode/root/usr/bin/gamemoded gamemode/root/usr/libexec/* fuse2/root/usr/lib/x86_64-linux-gnu/*.so.*.* niri/root/usr/bin/niri | tr '\n' ' ')"
           out=$(podman run --rm -v "${PWD}/bins/out:/t:ro" ghcr.io/projectbluefin/dakota:stable sh -c "for f in ${files}; do echo \"== \$f\"; ldd /t/\$f || true; done")
           echo "${out}"
           if grep -q 'not found' <<<"${out}"; then echo "::error::a binary needs shared libraries that Dakota does not have (see 'not found' above)"; exit 1; fi
