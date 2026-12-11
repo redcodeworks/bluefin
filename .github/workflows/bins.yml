@@ -13,6 +13,11 @@ on:
     branches: [testing, main]
     paths: ['bins/**', '.github/workflows/bins.yml']
   workflow_dispatch:
+    inputs:
+      fresh_build:
+        description: 'Ignore the cached artifacts of our own elements and build everything from scratch (the result is saved again)'
+        type: boolean
+        default: false
 
 env:
   IMAGE: ghcr.io/redcodeworks/dakota-bins
@@ -110,7 +115,37 @@ jobs:
           key: bst-sources-${{ runner.os }}-${{ hashFiles('bins/bst/project.conf', 'bins/bst/elements/**') }}
           restore-keys: |
             bst-sources-${{ runner.os }}-
+      # ARTIFACTS OF OUR OWN ELEMENTS (Kevin, 2026-12-10, option 1: do not recompile what did not change): a local artifact server (bins/bst/artifact-server.py) runs in the build container with
+      # /tmp/bstartifacts as storage, local-build.sh pushes only our five elements there with `bst artifact push --deps none` (about 112 MB; `bst build` itself would push the pulled toolchain too, 8 GB, so the server is a pull-only remote during the build), and the directory is
+      # restored before and saved after with actions/cache under its own key, so it evicts independently of the sources cache. TRUST: unlike sources (pinned by commit or sha256 and verified by
+      # digest) a restored artifact is NOT checked against a pin, and the output is then signed; so it is saved only by a run on testing (never a pull request, never another branch), restored only
+      # here (the signing jobs never touch it), holds no secret, and `assemble` still runs the allow-list, ELF and compat checks on the trees made from it. Reset: `gh cache list` / `gh cache delete`,
+      # or a manual dispatch with fresh_build.
+      - name: Restore the BuildStream artifacts of our own elements
+        id: bstart
+        if: ${{ inputs.fresh_build != true }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/bstartifacts
+          key: bst-artifacts-${{ runner.os }}-${{ github.run_id }}
+          restore-keys: |
+            bst-artifacts-${{ runner.os }}-
+      # actions/cache restores as the runner user, the build container runs as root and its git refuses repositories of another owner ("dubious ownership", run 48678530720): hand the restored
+      # directories to root (local-build.sh also trusts every directory through GIT_CONFIG_*, so either one alone is enough)
+      - name: Hand the restored caches to root
+        run: |
+          set -euo pipefail
+          for d in /tmp/bstwork/cache/sources /tmp/bstartifacts; do
+            if [ -d "${d}" ]; then sudo chown -R 0:0 "${d}"; fi
+          done
+      - name: Size of the artifact store before the build
+        id: bstartbefore
+        run: |
+          mkdir -p /tmp/bstartifacts
+          echo "kb=$(du -sk /tmp/bstartifacts | cut -f1)" >> "${GITHUB_OUTPUT}"
       - name: Build all components with BuildStream
+        env:
+          BST_ARTIFACT_STORE: /tmp/bstartifacts
         run: |
           set -euo pipefail
           PODMAN="sudo podman" bins/bst/local-build.sh all /tmp/bstwork /tmp/tree
@@ -136,6 +171,32 @@ jobs:
         with:
           path: /tmp/bstwork/cache/sources
           key: bst-sources-${{ runner.os }}-${{ hashFiles('bins/bst/project.conf', 'bins/bst/elements/**') }}
+      - name: Prepare the artifact store for saving
+        id: bstartsize
+        if: ${{ always() }}
+        env:
+          BEFORE_KB: ${{ steps.bstartbefore.outputs.kb }}
+        run: |
+          set -uo pipefail
+          d=/tmp/bstartifacts
+          [ -d "${d}" ] || { echo "save=false" >> "${GITHUB_OUTPUT}"; exit 0; }
+          sudo chown -R "$(id -u):$(id -g)" "${d}"
+          kb=$(du -sk "${d}" | cut -f1)
+          echo "BuildStream artifact store: $((kb / 1024)) MiB (was $((${BEFORE_KB:-0} / 1024)) MiB before the build)" | tee -a "${GITHUB_STEP_SUMMARY}"
+          if [ "${kb}" -gt $((1536 * 1024)) ]; then
+            echo "::warning::the artifact store is over 1.5 GiB: not saved. Reset it with: gh cache list -R redcodeworks/dakota-layers, gh cache delete <id> (the next testing run starts from scratch and saves a small one)"
+            echo "save=false" >> "${GITHUB_OUTPUT}"
+          elif [ "${kb}" -le "${BEFORE_KB:-0}" ]; then
+            echo "nothing new was built: not saved"; echo "save=false" >> "${GITHUB_OUTPUT}"
+          else
+            echo "save=true" >> "${GITHUB_OUTPUT}"
+          fi
+      - name: Save the BuildStream artifacts of our own elements
+        if: ${{ always() && github.event_name != 'pull_request' && github.ref == 'refs/heads/testing' && steps.bstartsize.outputs.save == 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/bstartifacts
+          key: bst-artifacts-${{ runner.os }}-${{ github.run_id }}
       - name: Disk after the build
         run: |
           free=$(df --output=avail -BG / | tail -n1 | tr -dc 0-9)
