@@ -7,18 +7,14 @@
 #   stage.sh --out DIR --env upstream.env --src SRCDIR
 #            --bin <path in SRCDIR>:<path in the image>      (repeat; installed mode 0755)
 #            --license <path in SRCDIR>:<name in /LICENSES>  (repeat)
-#            --source <text>   (repeat; a line appended to SOURCE, e.g. a statically linked
-#                               library: name, url, version, pin)
 #            --info <text>     (repeat; a line added to BUILDINFO, e.g. the build targets)
 #
 # SOURCE: repository URL (what was built from: the fork for extest), upstream URL (the project
 # being followed), tag (a label when the repository is a fork), 40-hex commit (the exact
 # source of the binaries).
 #
-# BUILDINFO: rustc, cargo, clang, glibc (or the contents of $BUILDINFO_TOOLCHAIN_FILE when
-# set: the versions recorded inside a BuildStream sandbox), the extra --info lines and the
-# shared libraries each staged file needs (readelf NEEDED) (so a consumer can check its image
-# has them).
+# BUILDINFO: rustc, cargo, clang, glibc, the extra --info lines and the shared libraries each
+# staged file needs (readelf NEEDED) (so a consumer can check its image has them).
 set -euo pipefail
 
 # Directory of this script; the parser of the upstream.env pin file lives next to it.
@@ -28,7 +24,7 @@ source "${here}/upstream-env.sh"
 
 # Command line: scalar options once, list options repeated.
 out="" envfile="" src=""
-bins=() licenses=() infos=() sources=()
+bins=() licenses=() infos=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out)
@@ -53,10 +49,6 @@ while [[ $# -gt 0 ]]; do
             ;;
         --info)
             infos+=("$2")
-            shift 2
-            ;;
-        --source)
-            sources+=("$2")
             shift 2
             ;;
         *)
@@ -107,9 +99,6 @@ done
     echo "upstream=https://github.com/${UPSTREAM_WATCH}"
     echo "tag=${UPSTREAM_TAG}"
     echo "commit=${UPSTREAM_COMMIT}"
-    for line in "${sources[@]}"; do
-        echo "${line}"
-    done
 } > "${out}/SOURCE"
 
 # tool CMD [ARGS...]: the first line of CMD's output, or "not installed" when CMD is missing.
@@ -123,17 +112,12 @@ tool() {
 
 # BUILDINFO: tool versions, the extra --info lines, and what each staged file needs.
 {
-    if [[ -n "${BUILDINFO_TOOLCHAIN_FILE:-}" ]]; then
-        # the tool versions the BuildStream sandbox really used (the element recorded them); the host tools below are the CI runner's and would be wrong
-        cat "${BUILDINFO_TOOLCHAIN_FILE}"
-    else
-        echo "rustc: $(tool rustc --version)"
-        echo "cargo: $(tool cargo --version)"
-        echo "clang: $(tool clang --version)"
-        echo "glibc: $(tool ldd --version)"
-        if command -v rpm > /dev/null; then
-            echo "glibc package: $(rpm -q glibc 2>&1 | head -n1)"
-        fi
+    echo "rustc: $(tool rustc --version)"
+    echo "cargo: $(tool cargo --version)"
+    echo "clang: $(tool clang --version)"
+    echo "glibc: $(tool ldd --version)"
+    if command -v rpm > /dev/null; then
+        echo "glibc package: $(rpm -q glibc 2>&1 | head -n1)"
     fi
 
     for info in "${infos[@]}"; do
