@@ -42,6 +42,9 @@ Which revision of this repository you run:
 skopeo inspect docker://ghcr.io/redcodeworks/bluefin:latest | grep -E 'bluefin.revision|image.version'
 ```
 
+`image.version` is Dakota's own version, the one to quote in a report to Dakota. Every image that reaches `latest` also keeps a permanent dated tag
+(`YYYYMMDD-<short commit>`), so an older one can still be switched to by name if a newer one misbehaves.
+
 To check the image's signature before switching: `cosign verify --key cosign.pub ghcr.io/redcodeworks/bluefin:latest`
 (`cosign.pub` is in this repository).
 

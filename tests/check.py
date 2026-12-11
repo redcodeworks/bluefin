@@ -72,7 +72,7 @@ else:
         ("only a push to testing may skip", '[ "${EVENT}" != push ] || [ "${REF}" != refs/heads/testing ]' in _rr),
         ("build on a new branch or missing before", "^0+$" in _rr and "git cat-file -e" in _rr),
         ("the whole pushed range diffed", 'git diff --name-only "${BEFORE}" "${SHA}"' in _rr),
-        ("the allow-list of files that cannot change the image, and nothing else", "^(bins/|tests/|CLAUDE\\.md$|README\\.md$|\\.github/workflows/bins\\.yml$)" in _rr),
+        ("the allow-list of files that cannot change the image, and nothing else", "^(bins/|tests/|CLAUDE\\.md$|README\\.md$|\\.github/workflows/bins\\.yml$|\\.github/dependabot\\.yml$)" in _rr),
         ("build when the range changes no file", "changes no file" in _rr),
     ):
         if not _ok:
@@ -117,10 +117,10 @@ with tempfile.TemporaryDirectory() as _td:
                        env={"PATH": "/usr/bin:/bin", "GITHUB_OUTPUT": str(_o), "GITHUB_STEP_SUMMARY": "/dev/null", "EVENT": event, "REF": ref, "BEFORE": before, "SHA": sha})
         return [l for l in _o.read_text().split() if l.startswith("bins_only=")][-1]
 
-    _base = _commit(["Containerfile", "bins/a", "tests/check.py", "CLAUDE.md", "README.md", "system_files/etc/x", "scripts/s", ".github/workflows/bins.yml"])
+    _base = _commit(["Containerfile", "bins/a", "tests/check.py", "CLAUDE.md", "README.md", "system_files/etc/x", "scripts/s", ".github/workflows/bins.yml", ".github/dependabot.yml"])
     for _name, _files, _want in (
         ("bins only", ["bins/a"], "true"), ("docs only", ["CLAUDE.md", "README.md"], "true"), ("tests only", ["tests/check.py", "tests/fixtures/f.conf"], "true"),
-        ("bins plus CLAUDE.md plus tests", ["bins/a", "bins/pcp/x", "CLAUDE.md", "tests/check.py"], "true"), ("bins workflow", [".github/workflows/bins.yml"], "true"),
+        ("bins plus CLAUDE.md plus tests", ["bins/a", "bins/pcp/x", "CLAUDE.md", "tests/check.py"], "true"), ("bins workflow", [".github/workflows/bins.yml"], "true"), ("dependabot.yml", [".github/dependabot.yml"], "true"), ("a look-alike dependabot.yml.bak", [".github/dependabot.yml.bak"], "false"),
         ("docs plus system_files", ["CLAUDE.md", "system_files/etc/x"], "false"), ("docs plus Containerfile", ["README.md", "Containerfile"], "false"),
         ("scripts only", ["scripts/s"], "false"), ("build.yml", [".github/workflows/build.yml"], "false"), ("test.yml", [".github/workflows/test.yml"], "false"),
         ("require-testing-branch.yml", [".github/workflows/require-testing-branch.yml"], "false"), ("cosign.pub", ["cosign.pub"], "false"),
@@ -144,6 +144,41 @@ with tempfile.TemporaryDirectory() as _td:
             fail(f"build.yml range step: {_case} must build")
     print("ok range step on a scratch repository: skip and build cases")
 print("ok bins-only skip: push trigger unfiltered, job-level if, check names unchanged")
+
+# version identity labels and permanent tags (Kevin, 2026-12-11)
+_pr = str(_jobs["promote"].get("steps"))
+_psh = "\n".join(str(st.get("run", "")) for st in _jobs["build"]["steps"])
+_bld = next(st for st in _jobs["build"]["steps"] if st.get("name") == "Build")
+_pushrun = next(st for st in _jobs["build"]["steps"] if st.get("id") == "push")["run"]
+_rbl = root / "scripts/read-base-labels.sh"
+for _what, _ok in (
+    ("Containerfile ARG BASE_REF, BASE_VERSION, BASE_REVISION, BUILD_CREATED defaulting to unknown", all(f"ARG {_a}=unknown" in _cf for _a in ("BASE_REF", "BASE_VERSION", "BASE_REVISION", "BUILD_CREATED"))),
+    ("the bins digest taken from the global BINS_DIGEST ARG (redeclared without a default in the final stage)", re.search(r"^FROM base\n(?:.*\n)*?ARG BINS_DIGEST$", _cf, re.M) is not None and 'io.redcodeworks.bluefin.bins-digest="${BINS_DIGEST}"' in _cf),
+    ("labels base-ref, base-version, base-revision", all(f'io.redcodeworks.bluefin.{_n}="${{{_v}}}"' in _cf for _n, _v in (("base-ref", "BASE_REF"), ("base-version", "BASE_VERSION"), ("base-revision", "BASE_REVISION")))),
+    ("our own image.created and image.revision, and no image.version label (inherited on purpose: it is what bootc status shows)",
+     'org.opencontainers.image.created="${BUILD_CREATED}"' in _cf and 'org.opencontainers.image.revision="${GIT_SHA}"' in _cf and "org.opencontainers.image.version" not in _cf),
+    ("the check job validating the base labels with scripts/read-base-labels.sh on BASE@digest and exporting them", "scripts/read-base-labels.sh" in _ckrun and "${BASE_IMAGE}@${base_digest}" in _ckrun and {"base_version", "base_revision"} <= set(_ck.get("outputs", {}))),
+    ("the build passing the base labels and the build time", all(_x in _bld["run"] for _x in ("--build-arg BASE_REF=", "--build-arg BASE_VERSION=", "--build-arg BASE_REVISION=", "--build-arg BUILD_CREATED="))),
+    ("the push step tagging testing-<day>-<sha7> and <day>-<sha7> from the revision label", 'testing-${day}-${sha7}' in _pushrun and 'latest ${day} ${day}-${sha7}' in _pushrun and "io.redcodeworks.bluefin.revision" in _pushrun),
+    ("the promote step copying and verifying <day>-<sha7>", '${day}-${rev:0:7}' in _pr and "for tag in ${tags}" in _pr),
+    ("no tag deletion or pruning", not re.search(r"skopeo delete|podman rmi|gh api[^\n]*-X DELETE|delete-package|ghcr.*DELETE", _bwf)),
+):
+    if not _ok:
+        fail(f"Containerfile/build.yml: the version identity labels or permanent tags lack {_what}")
+if not _rbl.is_file() or not os.access(_rbl, os.X_OK):
+    fail("scripts/read-base-labels.sh must exist and be executable")
+else:
+    # the real script against a stub skopeo that prints a chosen label value
+    with tempfile.TemporaryDirectory() as _sd:
+        _stub = pathlib.Path(_sd) / "skopeo"
+        _stub.write_text('#!/usr/bin/env bash\ncase "$*" in *image.version*) echo "$STUB_VERSION";; *image.revision*) echo "$STUB_REVISION";; esac\n')
+        _stub.chmod(0o755)
+        _good = "a1d710dc4462bb57483be21404d64c51c9961b43"
+        for _v, _r, _want in (("20261210", _good, 0), ("", _good, 1), ("<no value>", _good, 1), ("20261210", "", 1), ("20261210", "abc", 1), ("v1", _good, 1)):
+            _res = subprocess.run(["bash", str(_rbl), "ghcr.io/x/y:stable"], capture_output=True, text=True, env={"PATH": f"{_sd}:/usr/bin:/bin", "STUB_VERSION": _v, "STUB_REVISION": _r})
+            if _res.returncode != _want or (_want == 0 and _res.stdout.split() != ["version=" + _v, "revision=" + _r]) or (_want == 1 and "::error::" not in _res.stdout):
+                fail(f"read-base-labels.sh with version '{_v}' revision '{_r}': exit {_res.returncode}, output {_res.stdout!r}")
+print("ok version identity labels, permanent tags, read-base-labels.sh")
 
 # the pinned dakota-bins is checked against the base of every image build, and the Dakota commit pin is compared with :stable on the schedule
 _cs = root / "scripts/check-bins-on-base.sh"

@@ -43,6 +43,13 @@ FROM base
 ARG GIT_SHA=unknown
 # digest of the base the build resolved (set by CI); the scheduled run compares it with Dakota's current stable to skip needless rebuilds
 ARG BASE_DIGEST=unknown
+# the base tag we built on and the base's own version and source commit (read from the base by the CI check job, so a Dakota bug report can quote them); the pinned bins digest is the global ARG above
+ARG BASE_REF=unknown
+ARG BASE_VERSION=unknown
+ARG BASE_REVISION=unknown
+ARG BINS_DIGEST
+# UTC build time of THIS image (set by CI)
+ARG BUILD_CREATED=unknown
 COPY system_files/ /
 COPY --from=scx /out/ /
 # the gamemode daemon side (usr/bin/gamemoded, helpers, user unit, D-Bus service, polkit, sysusers.d, example ini) from the signed dakota-bins image, plus license and record
@@ -64,4 +71,10 @@ COPY --from=policy /out/policy.json /etc/containers/policy.json
 LABEL org.opencontainers.image.source="https://github.com/redcodeworks/bluefin" \
       org.opencontainers.image.description="Kevin's local layer on Bluefin Dakota" \
       io.redcodeworks.bluefin.revision="${GIT_SHA}" \
-      io.redcodeworks.bluefin.base-digest="${BASE_DIGEST}"
+      org.opencontainers.image.created="${BUILD_CREATED}" \
+      org.opencontainers.image.revision="${GIT_SHA}" \
+      io.redcodeworks.bluefin.base-digest="${BASE_DIGEST}" \
+      io.redcodeworks.bluefin.base-ref="${BASE_REF}" \
+      io.redcodeworks.bluefin.base-version="${BASE_VERSION}" \
+      io.redcodeworks.bluefin.base-revision="${BASE_REVISION}" \
+      io.redcodeworks.bluefin.bins-digest="${BINS_DIGEST}"
