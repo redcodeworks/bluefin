@@ -433,6 +433,58 @@ if "niri" in _bst_comps:
     if "BUILDINFO_TOOLCHAIN_FILE" not in (root / "bins/lib/stage.sh").read_text():
         fail("bins/lib/stage.sh must support BUILDINFO_TOOLCHAIN_FILE (the sandbox's tool versions, not the CI runner's)")
     print("ok niri component:", _nu.get("UPSTREAM_TAG"), _nu.get("UPSTREAM_COMMIT", "")[:12], "archive", _ns[0].get("ref", "")[:8], "vendor", _ns[1].get("ref", "")[:8])
+# noctalia (SPIKE, removable with one revert): the Wayland desktop shell, C++/Meson; release tarball pinned by sha256; libraries Dakota lacks are built as static archives by noctalia/*.bst
+if "noctalia" in _bst_comps:
+    _zu = dict(l.split("=", 1) for l in (root / "bins/noctalia/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
+    if _zu.get("UPSTREAM_REPO") != "noctalia-dev/noctalia" or not re.fullmatch(r"v5\.\d+\.\d+", _zu.get("UPSTREAM_TAG", "")) or not re.fullmatch(r"[0-9a-f]{40}", _zu.get("UPSTREAM_COMMIT", "")):
+        fail(f"bins/noctalia/upstream.env: expected noctalia-dev/noctalia, a v5.x.y tag and a 40-hex commit, got {_zu}")
+    _zel = _elements["noctalia"]
+    _zs = _zel["sources"]
+    _zurl = "github:noctalia-dev/noctalia/releases/download/" + _zu.get("UPSTREAM_TAG", "?") + "/noctalia-" + _zu.get("UPSTREAM_TAG", "?") + ".tar.gz"
+    if len(_zs) != 1 or _zs[0].get("kind") != "tar" or _zs[0].get("url") != _zurl or not re.fullmatch(r"[0-9a-f]{64}", _zs[0].get("ref", "")):
+        fail(f"bins/bst/elements/noctalia.bst: the one source must be the release tarball of the tag in upstream.env, pinned by sha256, got {_zs}")
+    _zc = _cmds(_zel)
+    for _need in ("-Dsystem_libraries=false", "-Djemalloc=disabled", "-Dtests=disabled", "meson setup", "toolchain.txt", "LICENSE"):
+        if _need not in _zc:
+            fail(f"bins/bst/elements/noctalia.bst lacks {_need}")
+    _zdeps = {"libsodium": "sodium", "sdbus-cpp": "sdbus-c++", "libqalculate": "qalculate", "md4c": "md4c", "nlohmann-json": "nlohmann", "stb": "stb"}
+    for _d in _zdeps:
+        _zf = root / "bins/bst/elements/noctalia" / f"{_d}.bst"
+        if not _zf.is_file() or f"noctalia/{_d}.bst" not in "\n".join(_zel.get("build-depends", [])):
+            fail(f"bins/bst/elements/noctalia/{_d}.bst must exist and be a build-depends of noctalia.bst")
+            continue
+        _zd = yaml.safe_load(_zf.read_text())
+        for _srcd in _zd["sources"]:
+            if _srcd["kind"] == "tar" and not re.fullmatch(r"[0-9a-f]{64}", _srcd.get("ref", "")) or _srcd["kind"] == "git" and not re.fullmatch(r"[0-9a-f]{40}", _srcd.get("ref", "")) or _srcd["kind"] not in ("tar", "git"):
+                fail(f"bins/bst/elements/noctalia/{_d}.bst: sources must be tar with a sha256 ref or git with a 40-hex commit, got {_srcd}")
+        if _d in ("libsodium", "sdbus-cpp", "libqalculate", "md4c") and not re.search(r"--disable-shared|BUILD_SHARED_LIBS=OFF", _cmds(_zd)):
+            fail(f"bins/bst/elements/noctalia/{_d}.bst must build a static library only (Dakota's host has no shared copy)")
+    _zp = (root / "bins/noctalia/postprocess.sh").read_text()
+    for _need in ("usr/bin/noctalia", "noctalia-pam-helper", "usr/share/noctalia/assets", "MAX_GLIBC", "RPATH", "-perm /6000", "needs:", "BUILDINFO_TOOLCHAIN_FILE", "libsodium libsdbus-c++ libqalculate libmd4c"):
+        if _need not in _zp:
+            fail(f"bins/noctalia/postprocess.sh lacks {_need}")
+    if "noctalia/root/usr/bin/noctalia" not in (root / ".github/workflows/bins.yml").read_text():
+        fail("bins.yml: the ldd check of the assemble job must include noctalia/root/usr/bin/noctalia")
+    # license conditions (Kevin, 2026-12-10): the texts and the pinned sources of every statically linked library travel with the binary
+    _zpp = (root / "bins/noctalia/postprocess.sh").read_text() + (root / "bins/noctalia/upstream.env").read_text()
+    for _d, _pat in (("libsodium", "deps/"), ("sdbus-cpp", "COPYING"), ("libqalculate", "COPYING"), ("md4c", "LICENSE"), ("nlohmann-json", "LICENSE"), ("stb", "LICENSE")):
+        if f"noctalia-deps/{_d}-" not in (root / f"bins/bst/elements/noctalia/{_d}.bst").read_text():
+            fail(f"bins/bst/elements/noctalia/{_d}.bst must install its license text to usr/share/dakota-bins/noctalia-deps/{_d}-*")
+    if "COPYING-LGPL-Exception" not in (root / "bins/bst/elements/noctalia/sdbus-cpp.bst").read_text():
+        fail("sdbus-cpp.bst must ship COPYING-LGPL-Exception with the LGPL text")
+    if '${rec}/deps' not in _zpp or "--license" not in _zpp:
+        fail("bins/noctalia/postprocess.sh must ship the dependency license texts (rec/deps) as --license")
+    for _d in _zdeps:
+        _zdf = yaml.safe_load((root / f"bins/bst/elements/noctalia/{_d}.bst").read_text())["sources"][0]
+        if f'--source "static ' not in _zpp or _zdf["ref"] not in _zpp or _zdf["url"].replace("github:", "https://github.com/").removesuffix(".git") .split("/releases/")[0] not in _zpp:
+            fail(f"bins/noctalia/postprocess.sh must write a SOURCE line (url and pin {_zdf['ref'][:12]}) for the statically linked {_d}")
+    for _d in ("libdisplay-info", "libseat"):
+        _zdf = yaml.safe_load((root / f"bins/bst/elements/niri/{_d}.bst").read_text())["sources"][0]
+        if _zdf["ref"] not in (root / "bins/niri/postprocess.sh").read_text() or f"{_d}-LICENSE" not in (root / "bins/niri/postprocess.sh").read_text():
+            fail(f"bins/niri/postprocess.sh must ship the license and a SOURCE line with the pin for the static {_d}")
+    if "--source" not in (root / "bins/lib/stage.sh").read_text():
+        fail("bins/lib/stage.sh must support --source (extra SOURCE lines)")
+    print("ok noctalia component:", _zu.get("UPSTREAM_TAG"), _zu.get("UPSTREAM_COMMIT", "")[:12], "tarball", _zs[0].get("ref", "")[:8], "static deps", ", ".join(_zdeps))
 # pcp: Performance Co-Pilot 7.2.3, C-only core, built with BuildStream against Dakota's own runtime (bins/bst), pinned by tag AND commit (no source tarball exists),
 # allow-list in allow.txt, nothing below /var shipped
 if "pcp" not in _comps or "pcp" not in _bst_comps:

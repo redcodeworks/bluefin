@@ -53,6 +53,8 @@ export BUILDINFO_TOOLCHAIN_FILE="${dest}/${rec}/toolchain.txt"
     --license "${rec}/LICENSE:niri-LICENSE" \
     --license "${rec}/deps/libdisplay-info-LICENSE:libdisplay-info-LICENSE" \
     --license "${rec}/deps/libseat-LICENSE:libseat-LICENSE" \
+    --source "static libdisplay-info: https://gitlab.freedesktop.org/emersion/libdisplay-info 0.3.0 (MIT) commit=47a5590e9c4eb35d67651b8c05a55f1a48259329" \
+    --source "static libseat: https://git.sr.ht/~kennylevinsen/seatd 0.9.3 (MIT) commit=daa8196e10b180b8b0caeafa8e5f860eb1bd6706" \
     --info "built: cargo --release --frozen --offline -p niri (default features: dbus, systemd, xdp-gnome-screencast) with BuildStream against Dakota's freedesktop-sdk; dependencies from the release asset niri-26.04-vendored-dependencies.tar.xz (smithay git rev ff5fa7df included)" \
     --info "the glibc line above is the host that ran this post-processing; the files link the glibc of the Dakota junction pin (${EXTRA_INFO:-no pin info given})"
 
