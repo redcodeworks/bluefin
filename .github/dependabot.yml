@@ -1,0 +1,17 @@
+# Weekly update PR for the GitHub Actions pinned in .github/workflows (every `uses:` line is a
+# commit SHA with a `# vN` comment; Dependabot moves both). One grouped PR into `testing`.
+# Docker is deliberately not listed: the Containerfile pins are composed from ARG lines.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    target-branch: testing
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns:
+          - "*"
