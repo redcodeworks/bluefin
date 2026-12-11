@@ -23,7 +23,7 @@ el="${1:?element name, e.g. extest or scx}"
 }
 
 podman_cmd="${PODMAN:-podman}"
-image="${BST2_IMAGE:-registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2}"
+image="${BST2_IMAGE:-registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@sha256:5fd24ecf09e1f9131e47bbdecb27e34681d78927bab024f10a7cb63cf884a139}"
 cache="${BST_TRACK_CACHE:-${HOME}/.cache/bluefin-bst-track}"
 mkdir -p "${cache}"
 

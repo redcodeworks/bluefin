@@ -19,7 +19,7 @@
 #   BST_ARTIFACT_STORE              host directory of a local artifact server (see below)
 #   BST_PODMAN_ARGS                 extra `podman run` arguments
 #   RETRY_ATTEMPTS, RETRY_BASE_SLEEP  see retry.sh
-#   BST2_IMAGE                      default the freedesktop-sdk bst2 image, 1.88 GB
+#   BST2_IMAGE                      default the freedesktop-sdk bst2 image PINNED BY DIGEST (BuildStream 2.8.2, 1.88 GB); bump: CLAUDE.md "Bumping pins by hand"
 #   STAGE_SH, MAX_GLIBC             passed on to the postprocess scripts
 #
 # What it does: podman run --privileged --device /dev/fuse --network=host (the way Dakota's
@@ -39,7 +39,7 @@ target="${1:?component name or all}"
 work="${2:?work dir}"
 out="${3:?out dir}"
 podman_cmd="${PODMAN:-podman}"
-image="${BST2_IMAGE:-registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2}"
+image="${BST2_IMAGE:-registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2@sha256:5fd24ecf09e1f9131e47bbdecb27e34681d78927bab024f10a7cb63cf884a139}"
 
 # All component names: first column of components.tsv, comment and blank lines skipped.
 mapfile -t all_comps < <(grep -vE '^[[:space:]]*(#|$)' "${here}/../components.tsv" | cut -f1)
