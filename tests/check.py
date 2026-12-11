@@ -44,13 +44,13 @@ _cf = (root / "Containerfile").read_text()
 for _what, _ok in (
     ("a check job that outputs skip and base_digest", {"skip", "base_digest"} <= set(_ck.get("outputs", {}))),
     ("the skip decision only on the schedule event", '"${EVENT}" = schedule' in _ckrun),
-    ("the base-digest label read from latest", "io.redcodeworks.dakota-layers.base-digest" in _ckrun and ":latest" in _ckrun),
+    ("the base-digest label read from latest", "io.redcodeworks.bluefin.base-digest" in _ckrun and ":latest" in _ckrun),
     ("a missing label means build", '-z "${have}"' in _ckrun),
     ("the build job needs check and honors skip", "check" in str(_jobs["build"].get("needs")) and "needs.check.outputs.skip != 'true'" in _bc and "needs.check.result" in _bc),
     ("the build using BASE@digest and BASE_DIGEST", '--build-arg BASE="${BASE_IMAGE}@${BASE_DIGEST}"' in _bwf and '--build-arg BASE_DIGEST=' in _bwf),
-    ("the Containerfile label base-digest from ARG BASE_DIGEST", "ARG BASE_DIGEST=" in _cf and 'io.redcodeworks.dakota-layers.base-digest="${BASE_DIGEST}"' in _cf),
+    ("the Containerfile label base-digest from ARG BASE_DIGEST", "ARG BASE_DIGEST=" in _cf and 'io.redcodeworks.bluefin.base-digest="${BASE_DIGEST}"' in _cf),
     ("the sign job still requiring a non-empty digest", "needs.build.outputs.digest != ''" in str(_jobs["sign"].get("if", ""))),
-    ("the promotion still comparing the revision label", 'io.redcodeworks.dakota-layers.revision' in str(_jobs["promote"])),
+    ("the promotion still comparing the revision label", 'io.redcodeworks.bluefin.revision' in str(_jobs["promote"])),
 ):
     if not _ok:
         fail(f"build.yml/Containerfile: skip-unchanged-base logic is missing {_what}")
@@ -341,16 +341,14 @@ else:
     _fe = dict(l.split("=", 1) for l in (root / "bins/fuse2/upstream.env").read_text().splitlines() if re.match(r"[A-Z_]+=", l))
     if _fe.get("UPSTREAM_REPO") != "libfuse/libfuse" or not re.fullmatch(r"[0-9a-f]{40}", _fe.get("UPSTREAM_COMMIT", "")) or not _fe.get("UPSTREAM_TAG", "").startswith("fuse-2."):
         fail(f"bins/fuse2/upstream.env: expected libfuse/libfuse, a fuse-2.x tag and a 40-hex commit, got {_fe}")
-    _ft = dict(l.split("=", 1) for l in (root / "bins/fuse2/tarball.env").read_text().splitlines() if re.match(r"[A-Z0-9_]+=", l))
-    if not re.fullmatch(r"https://github\.com/libfuse/libfuse/releases/download/fuse-2\.[0-9.]+/fuse-2\.[0-9.]+\.tar\.gz", _ft.get("TARBALL_URL", "")) \
-            or not re.fullmatch(r"[0-9a-f]{64}", _ft.get("TARBALL_SHA256", "")):
-        fail(f"bins/fuse2/tarball.env: TARBALL_URL must be a libfuse 2.x release tarball and TARBALL_SHA256 64 hex, got {_ft}")
-    if _fe.get("UPSTREAM_TAG", "").removeprefix("fuse-") not in _ft.get("TARBALL_URL", ""):
-        fail("bins/fuse2: the tarball version differs from the tag in upstream.env")
     _fel = _elements["fuse2"]
     _fsrc = _fel["sources"][0]
-    if _fsrc.get("kind") != "tar" or _fsrc.get("ref") != _ft["TARBALL_SHA256"] or _fsrc.get("url") != "github:" + _ft["TARBALL_URL"].removeprefix("https://github.com/"):
-        fail("bins/bst/elements/fuse2.bst: the tar source must be the release tarball of bins/fuse2/tarball.env with its sha256 as ref")
+    _furl = _fsrc.get("url", "")
+    if _fsrc.get("kind") != "tar" or not re.fullmatch(r"github:libfuse/libfuse/releases/download/fuse-2\.[0-9.]+/fuse-2\.[0-9.]+\.tar\.gz", _furl) \
+            or not re.fullmatch(r"[0-9a-f]{64}", str(_fsrc.get("ref", ""))):
+        fail(f"bins/bst/elements/fuse2.bst: the source must be a tar of a libfuse 2.x release with a 64-hex sha256 as ref, got {_fsrc}")
+    if _fe.get("UPSTREAM_TAG", "").removeprefix("fuse-") not in _furl:
+        fail("bins/fuse2: the tarball version in bins/bst/elements/fuse2.bst differs from the tag in upstream.env")
     for _need in ("--disable-util", "--disable-example", "--disable-static", "--libdir=/usr/lib/x86_64-linux-gnu", "COPYING.LIB"):
         if _need not in _cmds(_fel):
             fail(f"bins/bst/elements/fuse2.bst lacks {_need}")
@@ -364,7 +362,7 @@ else:
     _fa = re.search(r"^files=\((.*)\)$", _fb, re.M)
     if not _fa or re.search(r"fusermount|mount\.fuse|ulockmgr_server|udev|init\.d|bin/", _fa.group(1)):
         fail("bins/fuse2/postprocess.sh: the allow-list must hold the two shared libraries only")
-    print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), _ft.get("TARBALL_SHA256", "")[:12])
+    print("ok fuse2 component:", _fe.get("UPSTREAM_TAG"), str(_fsrc.get("ref", ""))[:12])
 # the Rust components: scx and extest, crates vendored by the `cargo` source (ref filled by bins/bst/track.sh), built offline
 _pj_plugins = yaml.safe_load((root / "bins/bst/project.conf").read_text()).get("plugins", [])
 if not any(p.get("origin") == "pip" and "cargo" in p.get("sources", []) and "git" in p.get("sources", []) for p in _pj_plugins):
@@ -596,7 +594,7 @@ for f in sorted((root / "scripts").glob("*.py")) + sorted((root / "tests").glob(
         fail(str(e))
 
 # add-policy-rule.py adds a sigstoreSigned rule before the catch-all
-repo = "ghcr.io/redcodeworks/dakota-layers"
+repo = "ghcr.io/redcodeworks/bluefin"
 with tempfile.TemporaryDirectory() as tmp:
     out = pathlib.Path(tmp) / "policy.json"
     subprocess.run([sys.executable, "-I", str(root / "scripts/add-policy-rule.py"),
@@ -754,10 +752,10 @@ _nz = pathlib.Path(tempfile.mkdtemp()) / "nozone"
 _nz.write_text("# no zone line\nCleanupOnExit=yes\n")
 if _patch("firewalld-zone", _nz, "lax")[0].returncode == 0:
     fail("patch-etc.py firewalld-zone must fail when DefaultZone= is absent")
-_sc = (root / "system_files/usr/lib/sysctl.d/70-dakota-layers.conf").read_text()
+_sc = (root / "system_files/usr/lib/sysctl.d/70-bluefin.conf").read_text()
 for _k in ("kernel.kptr_restrict", "vm.max_map_count", "fs.inotify.max_user_instances", "vm.page-cluster"):
     if len(re.findall(rf"^{re.escape(_k)}\s*=", _sc, re.M)) != 1:
-        fail(f"sysctl key {_k} must appear exactly once in 70-dakota-layers.conf")
+        fail(f"sysctl key {_k} must appear exactly once in 70-bluefin.conf")
 if not (root / "system_files/usr/lib/firewalld/zones/lax.xml").is_file() or not (root / "system_files/etc/ssh/sshd_config.d/40-hardening.conf").is_file():
     fail("lax.xml or the sshd hardening drop-in is missing")
 import xml.dom.minidom
@@ -780,22 +778,22 @@ elif set(_rj.stdout.split()) != _ours or len(_rj.stdout.split()) != len(_ours):
     fail(f"60-custom.just must list exactly {sorted(_ours)}, got {_rj.stdout.split()}")
 else:
     print("ok just --summary:", _rj.stdout.strip())
-_sh = sorted((root / "system_files/usr/share/dakota-layers/lib").glob("*.sh"))
+_sh = sorted((root / "system_files/usr/share/bluefin/lib").glob("*.sh"))
 if len(_sh) != 9:
-    fail(f"expected 9 scripts in system_files/usr/share/dakota-layers/lib, got {len(_sh)}")
+    fail(f"expected 9 scripts in system_files/usr/share/bluefin/lib, got {len(_sh)}")
 for _f in _sh:
     _r = subprocess.run(["bash", "-n", str(_f)], capture_output=True, text=True)
     if _r.returncode:
         fail(f"bash -n {_f.name}: {_r.stderr.strip()}")
     else:
         print("ok bash -n:", _f.name)
-for _f in _sh + [_just] + sorted((root / "system_files/usr/share/dakota-layers/udev").glob("*.devices")):
+for _f in _sh + [_just] + sorted((root / "system_files/usr/share/bluefin/udev").glob("*.devices")):
     _t = _f.read_text()
     if re.search(r"/home/|\.config/ujust", _t):
         fail(f"{_f.name}: hard-coded /home or ~/.config/ujust path")
 _jt = _just.read_text()
 if re.search(r"\$HOME|XDG_CONFIG_HOME", _jt):
-    fail("60-custom.just must use the absolute /usr/share/dakota-layers paths")
+    fail("60-custom.just must use the absolute /usr/share/bluefin paths")
 
 # pam-u2f patch: on the base fixtures the result equals the staged .local files byte for byte (tests/fixtures/pam-*.expected; polkit-1.base is the real vendor file), idempotent, fails without the anchor
 for _kind, _base_f, _exp in (("sudo", "pam-sudo.base", "pam-sudo.expected"), ("polkit-1", "pam-polkit-1.base", "pam-polkit-1.expected")):
@@ -850,10 +848,10 @@ _hooks = [_gi.get("custom", k, fallback="") for k in ("start", "end")]
 _gts = _gi.get("custom", "script_timeout", fallback="")
 if _gts != "20":
     fail(f"gamemode.ini script_timeout must be 20 (the scheduler switch needs it), got {_gts!r}")
-if _hooks != ["/usr/libexec/dakota-layers/gamemode-hook start", "/usr/libexec/dakota-layers/gamemode-hook end"]:
+if _hooks != ["/usr/libexec/bluefin/gamemode-hook start", "/usr/libexec/bluefin/gamemode-hook end"]:
     fail(f"gamemode.ini [custom] start/end hooks wrong: {_hooks}")
 for _n in ("gamemode-profile", "gamemode-hook", "gamemode-lib.sh"):
-    _gp = root / "system_files/usr/libexec/dakota-layers" / _n
+    _gp = root / "system_files/usr/libexec/bluefin" / _n
     if not _gp.stat().st_mode & 0o111:
         fail(f"{_n} must be executable")
     _r = subprocess.run(["bash", "-n", str(_gp)], capture_output=True, text=True)
@@ -868,8 +866,8 @@ print("ok gamemode install: copy, hooks, wrapper")
 
 # fuse2 in the main image: libraries, license, SOURCE and BUILDINFO from the pin; nothing else (no helper, no setuid file) is copied from the fuse2 tree
 for _l in ("COPY --from=binaries /fuse2/root/ /",
-           "COPY --from=binaries /fuse2/LICENSES/ /usr/share/licenses/dakota-layers-fuse2/",
-           "COPY --from=binaries /fuse2/SOURCE /fuse2/BUILDINFO /usr/share/licenses/dakota-layers-fuse2/"):
+           "COPY --from=binaries /fuse2/LICENSES/ /usr/share/licenses/bluefin-fuse2/",
+           "COPY --from=binaries /fuse2/SOURCE /fuse2/BUILDINFO /usr/share/licenses/bluefin-fuse2/"):
     if not re.search("^" + re.escape(_l) + "$", _fin, re.M):
         fail(f"Containerfile: the final stage must contain: {_l}")
 for _m in re.findall(r"^COPY --from=binaries (/fuse2/\S+)", _fin, re.M):
@@ -884,8 +882,8 @@ print("ok fuse2 install: libraries and licenses only")
 # pcp in the main image: the files of the pinned bins tree (real files below /usr and /etc, no /var), license and record, enabled by image-shipped .wants links (a preset alone would not enable it on an
 # updated system), no RUN, nothing but the allowed COPY sources
 for _l in ("COPY --from=binaries /pcp/root/ /",
-           "COPY --from=binaries /pcp/LICENSES/ /usr/share/licenses/dakota-layers-pcp/",
-           "COPY --from=binaries /pcp/SOURCE /pcp/BUILDINFO /usr/share/licenses/dakota-layers-pcp/"):
+           "COPY --from=binaries /pcp/LICENSES/ /usr/share/licenses/bluefin-pcp/",
+           "COPY --from=binaries /pcp/SOURCE /pcp/BUILDINFO /usr/share/licenses/bluefin-pcp/"):
     if not re.search("^" + re.escape(_l) + "$", _fin, re.M):
         fail(f"Containerfile: the final stage must contain: {_l}")
 for _m in re.findall(r"^COPY --from=binaries (/pcp/\S+)", _fin, re.M):
@@ -998,17 +996,17 @@ def _desktop(path):
     c.read(root / path)
     return dict(c["Desktop Entry"]) if c.has_section("Desktop Entry") else {}
 _ss = _desktop("system_files/usr/share/wayland-sessions/steamos.desktop")
-for _k, _v in (("Name", "SteamOS"), ("Exec", "/usr/libexec/dakota-layers/steamos-session"), ("TryExec", "/usr/libexec/dakota-layers/steamos-session"),
+for _k, _v in (("Name", "SteamOS"), ("Exec", "/usr/libexec/bluefin/steamos-session"), ("TryExec", "/usr/libexec/bluefin/steamos-session"),
                ("Type", "Application"), ("DesktopNames", "gamescope")):
     if _ss.get(_k) != _v:
         fail(f"steamos.desktop: {_k} must be {_v!r}, got {_ss.get(_k)!r}")
 _se = _desktop("system_files/usr/share/applications/steamos-exit.desktop")
-for _k, _v in (("Name", "Exit SteamOS session"), ("Exec", "/usr/libexec/dakota-layers/steamos-exit"), ("Icon", "application-exit"), ("Terminal", "false"),
+for _k, _v in (("Name", "Exit SteamOS session"), ("Exec", "/usr/libexec/bluefin/steamos-exit"), ("Icon", "application-exit"), ("Terminal", "false"),
                ("Type", "Application"), ("Categories", "Game;System;")):
     if _se.get(_k) != _v:
         fail(f"steamos-exit.desktop: {_k} must be {_v!r}, got {_se.get(_k)!r}")
 for _n in ("steamos-session", "steamos-exit"):
-    _gp = root / "system_files/usr/libexec/dakota-layers" / _n
+    _gp = root / "system_files/usr/libexec/bluefin" / _n
     if not _gp.stat().st_mode & 0o111:
         fail(f"{_n} must be executable")
     _r = subprocess.run(["bash", "-n", str(_gp)], capture_output=True, text=True)

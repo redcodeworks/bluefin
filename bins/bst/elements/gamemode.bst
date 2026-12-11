@@ -3,7 +3,7 @@ kind: manual
 # gamemode 1.8.2 (FeralInteractive/gamemode, BSD-3-Clause), DAEMON side only: gamemoded, the privileged helpers (cpugovctl, gpuclockctl, cpucorectl, procsysctl), the systemd user unit, the
 # D-Bus service, the polkit policy and rules, sysusers.d and the example gamemode.ini. The client libraries, gamemoderun, gamemodelist, the man pages, the pam limits file and examples are NOT
 # shipped (games and libgamemode live in the steambox distrobox). freedesktop-sdk has gamemode-daemon/libgamemode elements of its own; this one pins OUR version and the daemon-only set.
-# inih is Dakota's own libinih.so.0 (the Ubuntu recipe had to build it statically from the upstream wrap, which downloads during `meson setup`; the sandbox has no network).
+# inih is Dakota's own libinih.so.0 (the upstream wrap would download its own copy during `meson setup`; the sandbox has no network).
 
 build-depends:
 - dakota.bst:freedesktop-sdk.bst:public-stacks/buildsystem-meson.bst

@@ -17,7 +17,7 @@ COPY --from=base /etc/containers/policy.json /in/policy.json
 COPY scripts/add-policy-rule.py /add-policy-rule.py
 COPY cosign.pub /cosign.pub
 RUN mkdir /out && python3 /add-policy-rule.py /in/policy.json /out/policy.json \
-    /etc/pki/containers/redcodeworks-dakota-layers.pub ghcr.io/redcodeworks/dakota-layers
+    /etc/pki/containers/redcodeworks-bluefin.pub ghcr.io/redcodeworks/bluefin
 
 # Stage with a shell (Dakota has none to rely on): installs the schedulers and this repo's scx files into /out and generates the
 # registry, the unit drop-ins and the polkit rule. Only the files travel to the Dakota stage. Nothing is enabled or started.
@@ -47,21 +47,21 @@ COPY system_files/ /
 COPY --from=scx /out/ /
 # the gamemode daemon side (usr/bin/gamemoded, helpers, user unit, D-Bus service, polkit, sysusers.d, example ini) from the signed dakota-bins image, plus license and record
 COPY --from=binaries /gamemode/root/ /
-COPY --from=binaries /gamemode/LICENSES/ /usr/share/licenses/dakota-layers-gamemode/
-COPY --from=binaries /gamemode/SOURCE /gamemode/BUILDINFO /usr/share/licenses/dakota-layers-gamemode/
+COPY --from=binaries /gamemode/LICENSES/ /usr/share/licenses/bluefin-gamemode/
+COPY --from=binaries /gamemode/SOURCE /gamemode/BUILDINFO /usr/share/licenses/bluefin-gamemode/
 # libfuse 2.9.9 shared libraries only (libfuse.so.2, libulockmgr.so.1) for type 2 AppImages; no fusermount, mount.fuse or setuid helper: Dakota's fusermount3 stays the mount helper
 COPY --from=binaries /fuse2/root/ /
-COPY --from=binaries /fuse2/LICENSES/ /usr/share/licenses/dakota-layers-fuse2/
-COPY --from=binaries /fuse2/SOURCE /fuse2/BUILDINFO /usr/share/licenses/dakota-layers-fuse2/
+COPY --from=binaries /fuse2/LICENSES/ /usr/share/licenses/bluefin-fuse2/
+COPY --from=binaries /fuse2/SOURCE /fuse2/BUILDINFO /usr/share/licenses/bluefin-fuse2/
 # Performance Co-Pilot 7.2.3 (pmcd, pmlogger, the CLI tools, plain-C PMDAs) built against Dakota's own runtime: real files under /usr and /etc only, the tmpfiles.d and sysusers.d files that
 # recreate /var/lib/pcp and /var/log/pcp and the pcp user at boot, and the systemd units. Nothing below /var is copied (a bootc image does not apply /var to an existing system).
 COPY --from=binaries /pcp/root/ /
-COPY --from=binaries /pcp/LICENSES/ /usr/share/licenses/dakota-layers-pcp/
-COPY --from=binaries /pcp/SOURCE /pcp/BUILDINFO /usr/share/licenses/dakota-layers-pcp/
+COPY --from=binaries /pcp/LICENSES/ /usr/share/licenses/bluefin-pcp/
+COPY --from=binaries /pcp/SOURCE /pcp/BUILDINFO /usr/share/licenses/bluefin-pcp/
 COPY --from=patch /out/ /
-COPY cosign.pub /etc/pki/containers/redcodeworks-dakota-layers.pub
+COPY cosign.pub /etc/pki/containers/redcodeworks-bluefin.pub
 COPY --from=policy /out/policy.json /etc/containers/policy.json
-LABEL org.opencontainers.image.source="https://github.com/redcodeworks/dakota-layers" \
+LABEL org.opencontainers.image.source="https://github.com/redcodeworks/bluefin" \
       org.opencontainers.image.description="Kevin's local layer on Bluefin Dakota" \
-      io.redcodeworks.dakota-layers.revision="${GIT_SHA}" \
-      io.redcodeworks.dakota-layers.base-digest="${BASE_DIGEST}"
+      io.redcodeworks.bluefin.revision="${GIT_SHA}" \
+      io.redcodeworks.bluefin.base-digest="${BASE_DIGEST}"

@@ -1,16 +1,27 @@
 #!/usr/bin/env bash
-# Behavior tests of the GameMode scheduler hook (gamemode-hook, gamemode-lib.sh) and of `ujust scheduler`'s script (scheduler.sh), with a stub systemctl
-# and a fake sysfs/registry/config: no root, no real sched_ext. Run from tests/check.py; prints "ok ..." lines and exits non-zero on the first failure.
-# Nothing here may touch the desktop, the journal or the system: every script runs under `env -i` (no D-Bus session, no user variables) with stubs for
-# systemctl, notify-send, logger, gamemoded, journalctl, sudo, pkexec and powerprofilesctl first on PATH; the stubs record their arguments, and any stub that must
-# never be called (sudo, pkexec, powerprofilesctl, journalctl, gamemoded) is asserted to be uncalled at the end.
+# Behavior tests of the GameMode scheduler hook (gamemode-hook, gamemode-lib.sh) and of
+# `ujust scheduler`'s script (scheduler.sh), with a stub systemctl and a fake
+# sysfs/registry/config: no root, no real sched_ext. Run from tests/check.py; prints "ok ..."
+# lines and exits non-zero on the first failure.
+#
+# Nothing here may touch the desktop, the journal or the system: every script runs under
+# `env -i` (no D-Bus session, no user variables) with stubs for systemctl, notify-send,
+# logger, gamemoded, journalctl, sudo, pkexec and powerprofilesctl first on PATH; the stubs
+# record their arguments, and any stub that must never be called (sudo, pkexec,
+# powerprofilesctl, journalctl, gamemoded) is asserted to be uncalled at the end.
 set -uo pipefail
+
+# The repository root, the hook directory and the recipe script under test.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-lib=${root}/system_files/usr/libexec/dakota-layers
-sched=${root}/system_files/usr/share/dakota-layers/lib/scheduler.sh
+lib=${root}/system_files/usr/libexec/bluefin
+sched=${root}/system_files/usr/share/bluefin/lib/scheduler.sh
+
+# T: scratch directory (removed on exit) with the fake sysfs, registry, state and stubs.
 T=$(mktemp -d)
 trap 'rm -rf "${T}"' EXIT
 mkdir -p "${T}/reg" "${T}/sys/root" "${T}/bin" "${T}/enabled" "${T}/run" "${T}/cfg/dakota-layers"
+
+# Three fake registry entries and a fake sysfs state.
 for n in rusty lavd cake; do printf 'DESCRIPTION=%s test\nMIN_KERNEL=\n' "${n}" > "${T}/reg/${n}.conf"; done
 echo enabled > "${T}/sys/state"
 # stub systemctl: single unit per call (a multi-unit call fails like polkit would deny it), state kept in the fake sysfs, every call logged
@@ -29,18 +40,25 @@ case "${verb}" in
 esac
 exit 0
 S
+
+# Stub for the power-profile step of the hook: only records the argument (start or end).
 cat > "${T}/profile" <<'S'
 #!/bin/sh
 echo "$1" >> "${T}/profile-calls"
 S
+
+# Recording stubs for notify-send and logger.
 for n in notify-send logger; do
     printf '#!/bin/sh\necho "$*" >> "%s/%s.calls"\n' "${T}" "${n}" > "${T}/bin/${n}"
 done
+
+# Stubs that must never be called: they log to forbidden.calls and fail.
 for n in sudo pkexec powerprofilesctl journalctl gamemoded; do
     printf '#!/bin/sh\necho "%s $*" >> "%s/forbidden.calls"\nexit 1\n' "${n}" "${T}" > "${T}/bin/${n}"
 done
 chmod +x "${T}/bin/"* "${T}/profile"
 mkdir -p "${T}/home" "${T}/xdg"
+
 # the scrubbed environment every script runs in: no DBUS_SESSION_BUS_ADDRESS, no DISPLAY, no user HOME
 E=(env -i PATH="${T}/bin:/usr/bin:/bin" HOME="${T}/home" XDG_RUNTIME_DIR="${T}/xdg" T="${T}"
     DAKOTA_SCX_REGISTRY="${T}/reg" DAKOTA_SCX_SYSFS="${T}/sys" DAKOTA_SCX_STATE="${T}/st" DAKOTA_SCX_USER_CONF="${T}/cfg/dakota-layers/scheduler.conf"
@@ -48,10 +66,22 @@ E=(env -i PATH="${T}/bin:/usr/bin:/bin" HOME="${T}/home" XDG_RUNTIME_DIR="${T}/x
     SCHEDULER_REGISTRY="${T}/reg" SCHEDULER_SYSFS="${T}/sys" SCHEDULER_STATE_DIR="${T}/st" SCHEDULER_USER_CONF="${T}/cfg/dakota-layers/scheduler.conf")
 DAKOTA_SCX_USER_CONF="${T}/cfg/dakota-layers/scheduler.conf"
 
-die() { echo "FAIL: $*" >&2; exit 1; }
+# die MESSAGE: report a failed check and stop.
+die() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+# active: the loaded scheduler's instance name (the stub's version suffix removed).
 active() { cat "${T}/sys/root/ops" 2>/dev/null | sed 's/_1.0_x86_64//'; }
+
+# reset: back to no scheduler, nothing enabled, no recorded calls, no user choice.
 reset() { : > "${T}/sys/root/ops"; rm -f "${T}/enabled/"* "${T}/calls" "${T}/notify-send.calls" "${T}/logger.calls" "${T}/profile-calls" "${T}/run/switched" "${DAKOTA_SCX_USER_CONF}"; }
+
+# hook start|end: run the hook in the scrubbed environment; it must always exit 0.
 hook() { "${E[@]}" "${lib}/gamemode-hook" "$1" 2>/dev/null; local rc=$?; [ "${rc}" -eq 0 ] || die "gamemode-hook $1 exited ${rc}, it must always exit 0"; }
+
+# conf NAME: write the user's GameMode choice file.
 conf() { printf 'GAMEMODE_SCHED=%s\n' "$1" > "${DAKOTA_SCX_USER_CONF}"; }
 
 # 1. no choice (absent file): no scheduler call at all, the profile step still runs

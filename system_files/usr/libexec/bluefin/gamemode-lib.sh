@@ -1,14 +1,18 @@
 # shellcheck shell=bash
-# Shared code of the GameMode hook gamemode-hook. Sourced, never run. The hooks run as the logged-in user, so this
-# is the ONLY place that reads the user's file ~/.config/dakota-layers/scheduler.conf; the root units never read it.
+# Shared code of the GameMode hook gamemode-hook. Sourced, never run. The hooks run as the
+# logged-in user, so this is the ONLY place that reads the user's file
+# ~/.config/dakota-layers/scheduler.conf; the root units never read it.
 #
-# The per-user choice is GAMEMODE_SCHED=skip|none|<instance>, parsed (never sourced) from that file; absent means skip. An
-# instance name must equal a registry entry (/usr/share/dakota-layers/schedulers.d). Switching uses `systemctl start|stop
-# scx@<instance>.service`, which the polkit rule 50-dakota-layers-scx.rules allows for the active wheel user without a prompt.
+# The per-user choice is GAMEMODE_SCHED=skip|none|<instance>, parsed (never sourced) from that
+# file; absent means skip. An instance name must equal a registry entry
+# (/usr/share/bluefin/schedulers.d). Switching uses
+# `systemctl start|stop scx@<instance>.service`, which the polkit rule
+# 50-bluefin-scx.rules allows for the active wheel user without a prompt.
 #
 # Paths can be moved with DAKOTA_SCX_* variables for the tests.
 
-SCX_REGISTRY=${DAKOTA_SCX_REGISTRY:-/usr/share/dakota-layers/schedulers.d}
+# Locations (overridable for the tests) and timeouts in seconds.
+SCX_REGISTRY=${DAKOTA_SCX_REGISTRY:-/usr/share/bluefin/schedulers.d}
 SCX_SYSFS=${DAKOTA_SCX_SYSFS:-/sys/kernel/sched_ext}
 SCX_STATE=${DAKOTA_SCX_STATE:-/var/lib/dakota-layers}
 USER_CONF=${DAKOTA_SCX_USER_CONF:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/dakota-layers/scheduler.conf}
@@ -16,15 +20,18 @@ RUN_DIR=${DAKOTA_SCX_RUN_DIR:-${XDG_RUNTIME_DIR:-/tmp}/dakota-scx}
 SYSTEMCTL_TIMEOUT=${DAKOTA_SCX_SYSTEMCTL_TIMEOUT:-9}
 ACTIVE_WAIT=${DAKOTA_SCX_ACTIVE_WAIT:-6}
 
+# log MESSAGE...: log to the journal (logger, tag dakota-scx) and to stderr.
 log() {
 	logger -t dakota-scx -- "$*" 2>/dev/null || true
 	echo "dakota-scx: $*" >&2
 }
 
+# notify_failure MESSAGE...: log the message and, when notify-send exists, show a desktop
+# notification.
 notify_failure() {
 	log "$*"
 	if command -v notify-send >/dev/null 2>&1; then
-		notify-send -a "dakota-layers" "Scheduler switch failed" "$*" 2>/dev/null || true
+		notify-send -a "bluefin" "Scheduler switch failed" "$*" 2>/dev/null || true
 	fi
 }
 
@@ -39,6 +46,7 @@ registered() {
 	return 1
 }
 
+# instances: the instance names of the registry, one per line.
 instances() {
 	local f
 	for f in "${SCX_REGISTRY}"/*.conf; do
@@ -52,12 +60,14 @@ instances() {
 chosen() {
 	local v=""
 	if [[ -r "${USER_CONF}" ]]; then
+		# The last GAMEMODE_SCHED= line wins; blanks and quote characters are removed.
 		v=$(awk -F= '$1 == "GAMEMODE_SCHED" { v = $2 } END { print v }' "${USER_CONF}" | tr -d '[:space:]"'"'")
 	fi
 	case "${v}" in
 	"" | skip) echo skip ;;
 	none) echo none ;;
 	*)
+		# Anything else must be a registered instance, otherwise it is ignored.
 		if registered "${v}"; then echo "${v}"; else
 			log "ignoring GAMEMODE_SCHED='${v}' (not a registered scheduler)"
 			echo skip
@@ -90,11 +100,13 @@ boot_instance() {
 	done < <(instances)
 }
 
+# sctl ARGS...: systemctl with a timeout, so a hung call cannot block the hook.
 sctl() { timeout "${SYSTEMCTL_TIMEOUT}" systemctl "$@"; }
 
 # wait_active <instance>: true when it is the loaded scheduler within ACTIVE_WAIT seconds
 wait_active() {
 	local want=$1 t=0
+	# Poll every 0.2 s: five polls per second of ACTIVE_WAIT.
 	while ((t < ACTIVE_WAIT * 5)); do
 		[[ "$(active_instance)" == "${want}" ]] && return 0
 		sleep 0.2
@@ -103,6 +115,8 @@ wait_active() {
 	return 1
 }
 
+# marker: path of the file that records that this session switched the scheduler (its content
+# is the scheduler chosen for the game).
 marker() { echo "${RUN_DIR}/switched"; }
 
 # restore_boot: bring back the boot choice (the enabled instance, or the kernel default when none is enabled)
@@ -123,6 +137,8 @@ restore_boot() {
 	fi
 }
 
+# scheduler_start: GameMode's start hook: switch to the scheduler chosen for games, remember
+# that in the marker so scheduler_end can undo it. Does nothing for the choice `skip`.
 scheduler_start() {
 	local choice cur boot
 	choice=$(chosen)
@@ -130,6 +146,8 @@ scheduler_start() {
 	mkdir -p "${RUN_DIR}" 2>/dev/null
 	cur=$(active_instance)
 	boot=$(boot_instance)
+
+	# Choice `none`: stop the running scheduler (kernel default) for the game.
 	if [[ "${choice}" == none ]]; then
 		if [[ -z "${cur}" ]]; then
 			log "no scheduler is active: nothing to stop"
@@ -141,18 +159,21 @@ scheduler_start() {
 		else notify_failure "could not stop scx@${cur}.service"; fi
 		return 0
 	fi
+
 	if [[ "${cur}" == "${choice}" ]]; then
 		# already the game choice: if it is not also the boot choice, a crashed session may have left it; take the restore duty over
 		if [[ "${boot}" != "${choice}" ]]; then echo "${choice}" >"$(marker)"; fi
 		log "${choice} is already active: nothing to switch"
 		return 0
 	fi
+
 	# GameMode calls start only for the FIRST game, so a scheduler left over from a crashed session (gamemoded died, end never ran)
 	# is repaired here: when a scheduler is running that is neither the boot choice nor the requested one, go back to the boot choice first
 	if [[ -n "${cur}" && "${cur}" != "${boot}" ]]; then
 		log "stale scheduler ${cur} is running (boot choice: ${boot:-none}); restoring the boot choice before switching"
 		restore_boot
 	fi
+
 	if sctl start "scx@${choice}.service" && wait_active "${choice}"; then
 		echo "${choice}" >"$(marker)"
 		log "switched to ${choice} for the game (boot choice: ${boot:-none})"
@@ -169,6 +190,8 @@ scheduler_start() {
 	fi
 }
 
+# scheduler_end: GameMode's end hook: undo the switch, but only when scheduler_start made one
+# (the marker exists).
 scheduler_end() {
 	if [[ ! -f "$(marker)" ]]; then
 		log "nothing to restore"
@@ -183,6 +206,8 @@ scheduler_end() {
 with_lock() {
 	mkdir -p "${RUN_DIR}" 2>/dev/null
 	if command -v flock >/dev/null 2>&1; then
+		# Subshell holding an exclusive lock on file descriptor 9 (the lock file), waiting up
+		# to 10 s; the function runs while the descriptor is open.
 		(
 			flock -w 10 9 || {
 				log "could not take the lock; skipping"

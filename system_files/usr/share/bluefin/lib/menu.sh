@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Shared menu helpers for the octarineOS ujust recipes. Source this file; it is never run on its own:
 #
-#   menu_lib="${OCTARINE_MENU_LIB:-/usr/share/dakota-layers/lib/menu.sh}"
+#   menu_lib="${OCTARINE_MENU_LIB:-/usr/share/bluefin/lib/menu.sh}"
 #   [ -r "$menu_lib" ] && . "$menu_lib"
 #
 # Items are strings "id^text^selected": id is what the caller gets back, text is what the user sees. The third field is
@@ -36,17 +36,22 @@ menu_palette() {
 	for pair in GUM_CHOOSE_CURSOR_FOREGROUND=2 GUM_CHOOSE_SELECTED_FOREGROUND=2 GUM_CHOOSE_HEADER_FOREGROUND=4 \
 		GUM_CONFIRM_PROMPT_FOREGROUND=4 GUM_CONFIRM_SELECTED_FOREGROUND=0 GUM_CONFIRM_SELECTED_BACKGROUND=2 \
 		GUM_CONFIRM_UNSELECTED_FOREGROUND=7 GUM_CONFIRM_UNSELECTED_BACKGROUND=8; do
+		# "NAME=VALUE": the name is the part before the first "=", the value the part after it.
 		var=${pair%%=*}
 		val=${pair#*=}
+		# ${!var+x} is non-empty when the variable named in $var is set (even to an empty value).
 		if [ -z "${!var+x}" ]; then export "$var=$val"; fi
 	done
 }
 menu_palette
 
+# menu_tty: a terminal on stdin and stdout, or the test override.
 menu_tty() { [ -n "${OCTARINE_MENU_FORCE_TTY:-}" ] || { [ -t 0 ] && [ -t 1 ]; }; }
+# menu_ready, menu_ready_one: a terminal and gum on PATH.
 menu_ready() { menu_tty && command -v gum >/dev/null 2>&1; }
 menu_ready_one() { menu_tty && command -v gum >/dev/null 2>&1; }
 
+# menu_title TEXT: a bold blue title with gum, plain text otherwise.
 menu_title() {
 	if menu_ready; then gum style --bold --foreground 4 "$1"; else printf '%s\n' "$1"; fi
 }
@@ -62,34 +67,46 @@ menu_height() {
 	echo "$h"
 }
 
+# menu_multi HEADER ITEM...: the checklist (see the header of this file for the contract).
 menu_multi() {
 	local header=$1 spec id text sel line out h group=""
 	shift
 	MENU_RESULT=()
 	menu_ready || return 3
+	# id_of maps the text shown on a row to the id the caller gets back.
 	local -A id_of=()
 	local items=() selected=() args
+
+	# Turn each "id^text^selected" item into a row; an item with an empty id is a group label
+	# that becomes a prefix of the rows after it.
 	for spec in "$@"; do
 		IFS='^' read -r id text sel <<<"$spec"
 		if [ -z "$id" ]; then
+			# Strip the box-drawing dashes and the surrounding blanks from the label.
 			group=${text//─/}
 			group=${group#"${group%%[![:space:]]*}"}
 			group=${group%"${group##*[![:space:]]}"}
 			continue
 		fi
+		# Commas would split gum's --selected list, so they are shown as ";".
 		text=${group:+$group: }${text//,/;}
 		items+=("$text")
 		id_of["$text"]=$id
 		if [ "${MENU_KEEP_SELECTED:-0}" = 1 ] && [ "${sel:-0}" = 1 ]; then selected+=("$text"); fi
 	done
+
 	h=$(menu_height "${#items[@]}")
 	args=(choose --no-limit --height "$h" --selected-prefix "◉  " --unselected-prefix "○  " --cursor "▸  ")
 	args+=(--header "${header:+$header$'\n'}x or space ticks an entry, ENTER confirms the ticked ones, Esc cancels")
+	# The preselected rows are passed as one comma separated list (IFS=, in a subshell).
 	if [ "${#selected[@]}" -gt 0 ]; then args+=(--selected "$(
 		IFS=,
 		echo "${selected[*]}"
 	)"); fi
+
 	out=$(gum "${args[@]}" "${items[@]}") || true
+
+	# Map the chosen rows (one per line) back to ids.
 	while IFS= read -r line; do
 		if [ -n "$line" ] && [ -n "${id_of[$line]:-}" ]; then MENU_RESULT+=("${id_of[$line]}"); fi
 	done <<<"$out"
@@ -99,6 +116,7 @@ menu_multi() {
 	return 0
 }
 
+# menu_one HEADER ITEM...: single choice; sets MENU_ONE (see the header of this file).
 menu_one() {
 	local header=$1 spec id text sel out
 	shift
@@ -120,18 +138,21 @@ menu_one() {
 	else
 		out=$(gum choose "${items[@]}") || true
 	fi
+	# Only the first line counts, and it must be one of the rows.
 	out=${out%%$'\n'*}
 	[ -n "$out" ] && [ -n "${id_of[$out]:-}" ] || return 1
 	MENU_ONE=${id_of[$out]}
 	return 0
 }
 
+# menu_confirm QUESTION [y|n]: yes/no with default n (see the header of this file).
 menu_confirm() {
 	local q=$1 def=${2:-n} reply
 	if menu_ready; then
 		if [ "$def" = y ]; then gum confirm "$q" && return 0; else gum confirm --default=false "$q" && return 0; fi
 		return 1
 	fi
+	# No gum: a plain prompt; the default shows as the capital letter.
 	if [ "$def" = y ]; then printf '%s [Y/n] ' "$q"; else printf '%s [y/N] ' "$q"; fi
 	IFS= read -r reply || return 1
 	case "$reply" in

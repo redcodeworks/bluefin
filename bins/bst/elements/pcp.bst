@@ -1,7 +1,7 @@
 kind: manual
 
 # Performance Co-Pilot 7.2.3, C-only core, built on Dakota's freedesktop-sdk (see bins/bst/project.conf). The output is the raw install tree; bins/pcp/postprocess.sh picks the
-# shipped files with bins/pcp/allow.txt. The switches match what bins/pcp used on Ubuntu, except that secure sockets are ON and inih is the system one: here every library is Dakota's own.
+# shipped files with bins/pcp/allow.txt. Secure sockets are ON and inih is the system one: every library is Dakota's own.
 # Python 3 bindings (2026-12-10): Cockpit's metrics bridge (and any libpcp Python use) imports cpmapi and pcp.pmapi from the HOST's python3, so the modules must match Dakota's python minor version
 # (3.14 today: the extension suffix is cpython-314-x86_64-linux-gnu, tests/check.py and allow.txt name 3.14, so a python bump breaks the build loudly). The Python TOOLS (pmrep, pmpython, pcp2*, the
 # Python PMDAs) are not shipped.
