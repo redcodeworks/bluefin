@@ -42,8 +42,10 @@ if [[ -n "${BST_ARTIFACT_STORE:-}" ]]; then
     mkdir -p "${BST_ARTIFACT_STORE}"
     store_args=(-v "$(cd "${BST_ARTIFACT_STORE}" && pwd):/store:rw" -e BST_STORE=/store)
 fi
+# git (as root in the container) refuses a repository owned by another user ("dubious ownership"); a restored CI cache is owned by the runner user, so every directory is trusted here (the container is ephemeral and only holds pinned sources).
 # shellcheck disable=SC2086  # BST_PODMAN_ARGS is meant to be word-split
 "${here}/retry.sh" ${podman_cmd} run --rm --privileged --device /dev/fuse --network=host ${BST_PODMAN_ARGS:-} "${store_args[@]}" \
+    -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0="*" \
     -v "${here}:/src:rw" -v "${work}/cache:/root/.cache/buildstream:rw" -v "${work}/checkout:/ckout:rw" -w /src \
     "${image}" bash -c 'set -euo pipefail; t="$1"; shift
         conf=()

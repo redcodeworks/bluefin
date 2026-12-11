@@ -1027,4 +1027,23 @@ if not m or m.group(1) != "ghcr.io/projectbluefin/dakota:stable":
 else:
     print("ok base:", m.group(1))
 
+# restored caches are owned by the runner user, the container runs as root: git must trust them (run 48678530720), and the restored dirs are handed to root between the restores and the build
+_lb = (root / "bins/bst/local-build.sh").read_text()
+for _need in ("GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=safe.directory", 'GIT_CONFIG_VALUE_0="*"'):
+    if not re.search(r"-e " + re.escape(_need), _lb):
+        fail(f"bins/bst/local-build.sh must pass `-e {_need}` to podman run (git safe.directory for restored caches)")
+_bsteps = _cj["build"]["steps"]
+_names = [st.get("name", "") for st in _bsteps]
+try:
+    _i_r1, _i_r2, _i_ch, _i_b = (_names.index(n) for n in ("Restore the BuildStream source cache", "Restore the BuildStream artifacts of our own elements", "Hand the restored caches to root", "Build all components with BuildStream"))
+    if not (_i_r1 < _i_ch and _i_r2 < _i_ch < _i_b):
+        fail("bins.yml: `Hand the restored caches to root` must come after both restores and before the build")
+    _chrun = _bsteps[_i_ch]["run"]
+    if "chown -R 0:0" not in _chrun or "/tmp/bstwork/cache/sources" not in _chrun or "/tmp/bstartifacts" not in _chrun:
+        fail("bins.yml: the post-restore step must `sudo chown -R 0:0` both /tmp/bstwork/cache/sources and /tmp/bstartifacts")
+except ValueError:
+    fail("bins.yml: the step `Hand the restored caches to root` is missing")
+print("ok cache ownership: safe.directory env and the post-restore chown")
+
 sys.exit(1 if errors else 0)
+
