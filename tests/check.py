@@ -1043,5 +1043,22 @@ except ValueError:
     fail("bins.yml: the step `Hand the restored caches to root` is missing")
 print("ok cache ownership: safe.directory env and the post-restore chown")
 
+# Dependabot: only the github-actions ecosystem, into testing, one group
+_dp = yaml.safe_load((root / ".github/dependabot.yml").read_text())
+_upd = _dp.get("updates", [])
+if _dp.get("version") != 2 or [u.get("package-ecosystem") for u in _upd] != ["github-actions"]:
+    fail(".github/dependabot.yml: version 2 and exactly one update entry, the github-actions ecosystem")
+elif _upd[0].get("target-branch") != "testing" or not _upd[0].get("groups"):
+    fail(".github/dependabot.yml: target-branch must be testing and a group must exist")
+else:
+    print("ok dependabot: github-actions only, target testing, grouped")
+
+# the bst2 image is pinned by digest wherever a script defaults to it (it must not float on :latest)
+for _sh in ("local-build.sh", "track.sh"):
+    _m = re.search(r'image="\$\{BST2_IMAGE:-([^}]*)\}"', (root / "bins/bst" / _sh).read_text())
+    if not _m or not re.search(r"/bst2@sha256:[0-9a-f]{64}$", _m.group(1)):
+        fail(f"bins/bst/{_sh}: the default bst2 image must carry an @sha256:<64 hex> digest")
+print("ok bst2 image pinned by digest")
+
 sys.exit(1 if errors else 0)
 
