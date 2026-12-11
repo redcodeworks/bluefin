@@ -1105,5 +1105,107 @@ for _sh in ("local-build.sh", "track.sh"):
         fail(f"bins/bst/{_sh}: the default bst2 image must carry an @sha256:<64 hex> digest")
 print("ok bst2 image pinned by digest")
 
+# bins/bst/install-local.sh: installs a LOCAL build under a prefix (extest only), no network, no podman, no sudo here (SUDO= bypasses it)
+_il = root / "bins/bst/install-local.sh"
+if not _il.is_file() or not os.access(_il, os.X_OK):
+    fail("bins/bst/install-local.sh must exist and be executable")
+else:
+    _ils = _il.read_text()
+    for _need in ("set -euo pipefail", 'SUDO-sudo', "local-build.sh", "--from-out", "--verify", "--remove", "--dry-run", "do_install", "do_remove", "/6000", "not relocatable"):
+        if _need not in _ils:
+            fail(f"bins/bst/install-local.sh lacks {_need}")
+    if "install-local.sh" not in (root / "CLAUDE.md").read_text():
+        fail("CLAUDE.md must document bins/bst/install-local.sh")
+    with tempfile.TemporaryDirectory() as _t:
+        _t = pathlib.Path(_t)
+        _o = _t / "out"
+        for _f in ("lib64/libextest.so", "lib/x86_64-linux-gnu/libextest.so"):
+            (_o / _f).parent.mkdir(parents=True, exist_ok=True)
+            (_o / _f).write_bytes(b"\x7fELFfake")
+            (_o / _f).chmod(0o755)
+        (_o / "LICENSES").mkdir()
+        (_o / "LICENSES/extest-LICENSE").write_text("MIT License\n")
+        (_o / "SOURCE").write_text("src\n")
+        (_o / "BUILDINFO").write_text("info\n")
+        _env = {"PATH": "/usr/bin:/bin", "SUDO": "", "HOME": str(_t / "home"), "XDG_CACHE_HOME": str(_t / "cache")}
+
+        def _il_run(*a, env=None):
+            return subprocess.run(["bash", str(_il), *a], capture_output=True, text=True, env=env or _env)
+
+        def _il_ok(_what, _r, _want_rc):
+            if (_r.returncode == 0) != (_want_rc == 0):
+                fail(f"install-local.sh {_what}: exit {_r.returncode}, expected {'0' if _want_rc == 0 else 'non-zero'}: {_r.stdout} {_r.stderr}")
+        _pre = _t / "prefix"
+        _dest = _pre / "lib/extest"
+        # dry run: prints the plan, builds nothing, writes nothing
+        _r = _il_run("extest", "--prefix", str(_pre), "--dry-run")
+        _il_ok("--dry-run", _r, 0)
+        for _need in ("+ ", "local-build.sh", str(_t / "cache/bins-local/extest/work"), f"{_dest}/lib64/libextest.so", f"{_dest}/lib/x86_64-linux-gnu/libextest.so", f"{_dest}/SHA256SUMS", "do_install"):
+            if _need not in _r.stdout:
+                fail(f"install-local.sh --dry-run output lacks {_need!r}: {_r.stdout}")
+        if _pre.exists() or (_t / "cache").exists():
+            fail("install-local.sh --dry-run must change nothing")
+        # real install from a fake output tree, then verify, tamper, reinstall, remove
+        _il_ok("install", _il_run("extest", "--prefix", str(_pre), "--from-out", str(_o)), 0)
+        _il_ok("second install (idempotent)", _il_run("extest", "--prefix", str(_pre), "--from-out", str(_o)), 0)
+        if sorted(x.name for x in (_pre / "lib").iterdir()) != ["extest"]:
+            fail("install-local.sh left a temp or old directory beside the component dir")
+        if oct((_dest / "lib64/libextest.so").stat().st_mode & 0o7777) != "0o755" or oct((_dest / "SOURCE").stat().st_mode & 0o7777) != "0o644":
+            fail("install-local.sh: modes must be 0755 for the libraries and 0644 for SOURCE")
+        if (_dest / "lib64/libextest.so").read_bytes() != b"\x7fELFfake" or not (_dest / "LICENSES/extest-LICENSE").is_file():
+            fail("install-local.sh: installed content or LICENSES differ from the output")
+        _sums = (_dest / "SHA256SUMS").read_text()
+        if "lib64/libextest.so" not in _sums or "SHA256SUMS" in _sums or " /" in _sums:
+            fail(f"install-local.sh: SHA256SUMS must list every file with relative paths and not itself: {_sums}")
+        _il_ok("--verify", _il_run("extest", "--prefix", str(_pre), "--verify"), 0)
+        (_dest / "extra").write_text("x")
+        _il_ok("--verify with an extra file", _il_run("extest", "--prefix", str(_pre), "--verify"), 1)
+        (_dest / "extra").unlink()
+        (_dest / "SOURCE").write_text("changed\n")
+        _il_ok("--verify after a modified file", _il_run("extest", "--prefix", str(_pre), "--verify"), 1)
+        (_dest / "SOURCE").unlink()
+        _il_ok("--verify with a missing file", _il_run("extest", "--prefix", str(_pre), "--verify"), 1)
+        _keep = _pre / "lib/other"
+        _keep.mkdir()
+        _il_ok("--remove", _il_run("extest", "--prefix", str(_pre), "--remove"), 0)
+        if _dest.exists() or not _keep.is_dir():
+            fail("install-local.sh --remove must delete only <prefix>/lib/<component>")
+        # refusals
+        _bad = (("an unknown component", ["nosuch", "--prefix", str(_pre)]), ("a name outside the pattern", ["Ex/../x", "--prefix", str(_pre)]),
+                ("a component that is not relocatable", ["gamemode", "--prefix", str(_pre)]), ("pcp", ["pcp", "--prefix", str(_pre)]),
+                ("prefix /", ["extest", "--prefix", "/", "--from-out", str(_o)]), ("an empty prefix", ["extest", "--prefix", "", "--from-out", str(_o)]),
+                ("a relative prefix", ["extest", "--prefix", "rel/x", "--from-out", str(_o)]), ("a prefix with ..", ["extest", "--prefix", f"{_pre}/../x", "--from-out", str(_o)]),
+                ("a prefix with whitespace", ["extest", "--prefix", f"{_pre} x", "--from-out", str(_o)]),
+                ("--remove with prefix /", ["extest", "--prefix", "/", "--remove"]), ("--remove with a bad component", ["gamemode", "--prefix", str(_pre), "--remove"]))
+        for _what, _a in _bad:
+            _il_ok(_what, _il_run(*_a), 1)
+        if (_t / "x").exists():
+            fail("install-local.sh must not write for a refused prefix")
+        # --remove never follows a symlinked component dir
+        _vic = _t / "victim"
+        _vic.mkdir(); (_vic / "keep").write_text("k")
+        _dest.symlink_to(_vic)
+        _il_ok("--remove of a symlink", _il_run("extest", "--prefix", str(_pre), "--remove"), 1)
+        _il_ok("install over a symlink", _il_run("extest", "--prefix", str(_pre), "--from-out", str(_o)), 1)
+        if not (_vic / "keep").is_file():
+            fail("install-local.sh must not touch the target of a symlinked component dir")
+        _dest.unlink()
+        # setuid or symlink in the input, and a missing file
+        _lib = _o / "lib64/libextest.so"
+        _lib.chmod(0o4755)
+        _il_ok("a setuid input", _il_run("extest", "--prefix", str(_pre), "--from-out", str(_o)), 1)
+        _lib.chmod(0o755)
+        (_o / "LICENSES/link").symlink_to("/etc/passwd")
+        _il_ok("a symlink in the input", _il_run("extest", "--prefix", str(_pre), "--from-out", str(_o)), 1)
+        (_o / "LICENSES/link").unlink()
+        (_o / "SOURCE").unlink()
+        _il_ok("an input without SOURCE", _il_run("extest", "--prefix", str(_pre), "--from-out", str(_o)), 1)
+        if _dest.exists():
+            fail("install-local.sh must write nothing when the input is refused")
+    _r = subprocess.run(["bash", "-n", str(_il)], capture_output=True, text=True)
+    if _r.returncode:
+        fail(f"bins/bst/install-local.sh: bash -n: {_r.stderr}")
+print("ok bins/bst/install-local.sh: dry run, install, verify, remove, refusals")
+
 sys.exit(1 if errors else 0)
 
