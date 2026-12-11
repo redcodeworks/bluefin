@@ -1,12 +1,12 @@
 name: Build container image
-# testing push: build, push as `testing` + `testing-<date>`, sign.
+# testing push: build, push as `testing`, `testing-<date>` + `testing-<date>-<sha7>`, sign.
 # main push (the merge of the promotion PR): PROMOTE the signed testing image whose revision label is the testing head
-#   (second parent of the merge commit) to `latest` + `<date>` with the same digest; rebuild, push and sign only when
+#   (second parent of the merge commit) to `latest`, `<date>` + `<date>-<sha7>` with the same digest (sha7 = first 7 characters of the revision label; never deleted, the registry tags are the rollback depth); rebuild, push and sign only when
 #   no such image exists, so main never ships an unsigned or unknown image.
 # daily schedule (runs on main only, the default branch) and manual dispatch: rebuild, push as `latest` + `<date>`, sign;
 #   this is what picks up a new Dakota `:stable`. The scheduled run SKIPS the build (and so the push and the signing) when the
 #   digest of Dakota's `:stable` equals the base-digest label of the current `latest`; manual dispatch and pushes always build.
-# A push to `testing` that changes ONLY bins/, tests/, CLAUDE.md, README.md or the bins workflow skips `Build and push image` and `Sign image` (the Containerfile copies the PINNED
+# A push to `testing` that changes ONLY bins/, tests/, CLAUDE.md, README.md, the bins workflow or .github/dependabot.yml skips `Build and push image` and `Sign image` (the Containerfile copies the PINNED
 #   dakota-bins digest and no Containerfile COPY reads docs or tests, so such a push cannot change the image). The workflow still starts on every push (no `paths:` filter: the main ruleset requires those two checks on the
 #   testing tip, and a filtered-out workflow would leave them pending); a job skipped by its `if` reports as passed. Every other push, and the schedule, dispatch and main, build.
 # The build job also checks the PINNED dakota-bins against the base it builds on (scripts/check-bins-on-base.sh) before building; the scheduled `drift` job compares the Dakota commit
@@ -38,6 +38,8 @@ jobs:
       base_digest: ${{ steps.base.outputs.base_digest }}
       skip: ${{ steps.base.outputs.skip }}
       bins_only: ${{ steps.range.outputs.bins_only }}
+      base_version: ${{ steps.base.outputs.base_version }}
+      base_revision: ${{ steps.base.outputs.base_revision }}
     steps:
       # full history: the pushed range before..sha can be several commits and merge commits
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -61,10 +63,10 @@ jobs:
           files=$(git diff --name-only "${BEFORE}" "${SHA}") || { echo "building: git diff failed"; exit 0; }
           [ -n "${files}" ] || { echo "building: the push changes no file"; exit 0; }
           echo "changed files in ${BEFORE:0:7}..${SHA:0:7}:"; echo "${files}"
-          others=$(grep -vE '^(bins/|tests/|CLAUDE\.md$|README\.md$|\.github/workflows/bins\.yml$)' <<<"${files}" || true)
+          others=$(grep -vE '^(bins/|tests/|CLAUDE\.md$|README\.md$|\.github/workflows/bins\.yml$|\.github/dependabot\.yml$)' <<<"${files}" || true)
           if [ -n "${others}" ]; then echo "building: files that can change the image:"; echo "${others}"; exit 0; fi
           echo "bins_only=true" >> "$GITHUB_OUTPUT"
-          echo "::notice::skipping the image build: the push changes only files that cannot change the image (bins, tests, CLAUDE.md, README.md)"
+          echo "::notice::skipping the image build: the push changes only files that cannot change the image (bins, tests, CLAUDE.md, README.md, the bins workflow, dependabot.yml)"
           echo "Skipped: push of files that cannot change the image (${BEFORE:0:7}..${SHA:0:7})" >> "${GITHUB_STEP_SUMMARY}"
       - name: Login to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -85,6 +87,12 @@ jobs:
           echo "base_digest=${base_digest}" >> "$GITHUB_OUTPUT"
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "Dakota ${BASE_IMAGE} is ${base_digest}"
+          # Dakota's own version and source commit, read from the exact digest this build uses; fails (no `unknown` shipped) when a label is empty or malformed
+          labels=$(scripts/read-base-labels.sh "${BASE_IMAGE}@${base_digest}")
+          version=$(sed -n 's/^version=//p' <<<"${labels}"); revision=$(sed -n 's/^revision=//p' <<<"${labels}")
+          echo "base_version=${version}" >> "$GITHUB_OUTPUT"
+          echo "base_revision=${revision}" >> "$GITHUB_OUTPUT"
+          echo "Dakota version ${version}, source commit ${revision}"
           # only the schedule may skip; manual dispatch and pushes always build
           [ "${EVENT}" = schedule ] || exit 0
           have=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.bluefin.base-digest" }}' "docker://${IMAGE}:latest" 2> /dev/null) || have=""
@@ -135,17 +143,20 @@ jobs:
           [ "${rev}" = "${want}" ] || fallback ":testing is revision ${rev}, the merged testing head is ${want}"
           cosign verify --key cosign.pub "${IMAGE}@${digest}" > /dev/null || fallback "no valid signature on ${digest}"
           day=$(date -u +%Y%m%d)
-          for tag in latest "${day}"; do
+          # `<day>-<sha7>` names the image itself (its revision label), so a second promotion on the same day does not take the earlier image's permanent name
+          [[ "${rev}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the revision label '${rev}' is not a 40-hex commit"; exit 1; }
+          tags="latest ${day} ${day}-${rev:0:7}"
+          for tag in ${tags}; do
             skopeo copy --preserve-digests "docker://${IMAGE}@${digest}" "docker://${IMAGE}:${tag}" || fallback "copy to ${tag} failed"
           done
           # the signature lives at the digest, so it must verify through the new tags and they must point at the same digest
-          for tag in latest "${day}"; do
+          for tag in ${tags}; do
             got=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:${tag}")
             [ "${got}" = "${digest}" ] || { echo "::error::${tag} is ${got}, expected ${digest}"; exit 1; }
             # a bounded retry: ghcr.io can lag between the copy and the read-back (scripts/retry-verify.sh); a missing or wrong signature still fails after the last attempt
             scripts/retry-verify.sh cosign verify --key cosign.pub "${IMAGE}:${tag}" || { echo "::error::no valid signature through ${tag}"; exit 1; }
           done
-          echo "promoted testing ${rev} (${digest}) to latest and ${day}"
+          echo "promoted testing ${rev} (${digest}) to ${tags}"
           echo "promoted=true" >> "$GITHUB_OUTPUT"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
 
@@ -199,9 +210,14 @@ jobs:
         env:
           GIT_SHA: ${{ github.sha }}
           BASE_DIGEST: ${{ needs.check.outputs.base_digest }}
+          BASE_VERSION: ${{ needs.check.outputs.base_version }}
+          BASE_REVISION: ${{ needs.check.outputs.base_revision }}
         run: |
-          # build on exactly the digest the check job resolved and record it as a label
-          podman build --pull=always --build-arg BASE="${BASE_IMAGE}@${BASE_DIGEST}" --build-arg BASE_DIGEST="${BASE_DIGEST}" --build-arg GIT_SHA="${GIT_SHA}" -t "${IMAGE}:build" .
+          # build on exactly the digest the check job resolved and record it, with the base's version and source commit and our own build time, as labels
+          # (the bins digest label comes from the Containerfile's own BINS_DIGEST, not from here)
+          created=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          podman build --pull=always --build-arg BASE="${BASE_IMAGE}@${BASE_DIGEST}" --build-arg BASE_DIGEST="${BASE_DIGEST}" --build-arg BASE_REF="${BASE_IMAGE}" \
+            --build-arg BASE_VERSION="${BASE_VERSION}" --build-arg BASE_REVISION="${BASE_REVISION}" --build-arg BUILD_CREATED="${created}" --build-arg GIT_SHA="${GIT_SHA}" -t "${IMAGE}:build" .
       - name: Disk after the build
         run: |
           free=$(df --output=avail -BG / | tail -n1 | tr -dc 0-9)
@@ -223,8 +239,12 @@ jobs:
         run: |
           set -euo pipefail
           day=$(date -u +%Y%m%d)
+          # the permanent name `<day>-<sha7>` comes from the revision label of the built image, so it names the image, not the push day
+          rev=$(podman inspect --format '{{ index .Config.Labels "io.redcodeworks.bluefin.revision" }}' "${IMAGE}:build")
+          [[ "${rev}" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::the built image has no usable revision label ('${rev}')"; exit 1; }
+          sha7="${rev:0:7}"
           # testing never touches latest
-          if [ "${BRANCH}" = main ]; then tags="latest ${day}"; else tags="testing testing-${day}"; fi
+          if [ "${BRANCH}" = main ]; then tags="latest ${day} ${day}-${sha7}"; else tags="testing testing-${day} testing-${day}-${sha7}"; fi
           for tag in ${tags}; do
             podman tag "${IMAGE}:build" "${IMAGE}:${tag}"
             podman push --digestfile=/tmp/digestfile "${IMAGE}:${tag}"
