@@ -6,21 +6,25 @@ kind: manual
 # checkout; the GitHub source ARCHIVE excludes them): (A) the release source archive of the tag, pinned by sha256; (B) the packager asset niri-26.04-vendored-dependencies.tar.xz, every Rust
 # dependency in `cargo vendor` form, smithay and smithay-drm-extras (the git dependency, rev ff5fa7df392cecfba049ffed55cdaa4e98a8e7ef) included. The provenance (tag v26.04 = commit 8ed0da44, an
 # annotated tag) is in bins/niri/upstream.env; the archive does not contain the commit hash, so the pins are the two sha256 values. The build writes the `cargo vendor` source replacement itself.
-# System libraries (Dakota's own sonames): libinput, libdisplay-info, libseat, libxkbcommon, pipewire, pango, cairo, glib, libdrm, libgbm (mesa), libudev (systemd-libs), wayland, libglvnd (EGL),
+# STATIC (not on Dakota, or the wrong version): libdisplay-info 0.3.0 (the vendored Rust crate refuses Dakota's 0.4.0) and libseat 0.9.3 (Dakota has no libseat.so.1), elements niri/*.bst; libgbm is linked against
+# freedesktop-sdk's dummy-gbm (the host's mesa provides libgbm.so.1). buildsystem-make brings sh and the basic tools into the sandbox.
+# System libraries (Dakota's own sonames): libinput, libxkbcommon, pipewire, pango, cairo, glib, libdrm, libgbm (mesa), libudev (systemd-libs), wayland, libglvnd (EGL),
 # libclang for bindgen (llvm). Element names are untested until the first replay.
 
 build-depends:
 - dakota.bst:freedesktop-sdk.bst:components/rust.bst
+- dakota.bst:freedesktop-sdk.bst:public-stacks/buildsystem-make.bst
 - dakota.bst:freedesktop-sdk.bst:components/pkg-config.bst
+- niri/libdisplay-info.bst
+- niri/libseat.bst
 - dakota.bst:freedesktop-sdk.bst:components/llvm.bst
 - dakota.bst:freedesktop-sdk.bst:components/rust-bindgen.bst
 - dakota.bst:freedesktop-sdk.bst:components/mesa-headers.bst
+- dakota.bst:freedesktop-sdk.bst:components/dummy-gbm.bst
 
 depends:
 - dakota.bst:freedesktop-sdk.bst:public-stacks/runtime-minimal.bst
 - dakota.bst:freedesktop-sdk.bst:components/libinput.bst
-- dakota.bst:freedesktop-sdk.bst:components/libdisplay-info.bst
-- dakota.bst:freedesktop-sdk.bst:components/libseat.bst
 - dakota.bst:freedesktop-sdk.bst:components/libxkbcommon.bst
 - dakota.bst:freedesktop-sdk.bst:components/pipewire.bst
 - dakota.bst:freedesktop-sdk.bst:components/pango.bst
@@ -39,6 +43,8 @@ config:
     set -e
     export CARGO_HOME="$PWD/.cargo-home"
     mkdir -p "${CARGO_HOME}"
+    # the static libdisplay-info 0.3.0 of niri/libdisplay-info.bst installs its pc file to /usr/lib/pkgconfig, which this pkg-config does not search by default
+    export PKG_CONFIG_PATH="/usr/lib/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
     # what really builds this (the CI runner's tools are not these): recorded for BUILDINFO
     { echo "rustc: $(rustc --version)"; echo "cargo: $(cargo --version)"; echo "clang: $(clang --version | head -n1)"; echo "glibc: $(ldd --version | head -n1)"; } > toolchain.txt
     cat toolchain.txt
@@ -69,6 +75,8 @@ config:
     install -D -m 0644 resources/default-config.kdl "%{install-root}/usr/share/niri/default-config.kdl"
     install -D -m 0644 LICENSE "%{install-root}/usr/share/dakota-bins/niri-record/LICENSE"
     install -D -m 0644 toolchain.txt "%{install-root}/usr/share/dakota-bins/niri-record/toolchain.txt"
+    # the licenses of the statically linked libdisplay-info and libseat travel with the binary
+    cp -a /usr/share/dakota-bins/niri-deps "%{install-root}/usr/share/dakota-bins/niri-record/deps"
 
 sources:
 # (A) the code. The archive has the top directory niri-26.04/, stripped by the default base-dir.
