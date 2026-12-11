@@ -3,7 +3,7 @@
 set -euo pipefail
 
 # The shared menu helpers; when they are missing, define stubs that report "no menu available".
-menu_lib="${OCTARINE_MENU_LIB:-/usr/share/dakota-layers/lib/menu.sh}"
+menu_lib="${OCTARINE_MENU_LIB:-/usr/share/bluefin/lib/menu.sh}"
 # shellcheck source=/dev/null
 if [ -r "$menu_lib" ]; then . "$menu_lib"; fi
 if ! declare -F menu_ready >/dev/null; then

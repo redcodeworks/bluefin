@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Shared menu helpers for the octarineOS ujust recipes. Source this file; it is never run on its own:
 #
-#   menu_lib="${OCTARINE_MENU_LIB:-/usr/share/dakota-layers/lib/menu.sh}"
+#   menu_lib="${OCTARINE_MENU_LIB:-/usr/share/bluefin/lib/menu.sh}"
 #   [ -r "$menu_lib" ] && . "$menu_lib"
 #
 # Items are strings "id^text^selected": id is what the caller gets back, text is what the user sees. The third field is

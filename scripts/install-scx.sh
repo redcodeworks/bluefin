@@ -7,13 +7,13 @@
 # /COMPONENTS, /scx, /extest); the other components are ignored.
 #
 #   /binaries/scx/bin/scx_*, schedulers.tsv
-#       ->  /usr/bin, /usr/share/dakota-layers/schedulers.tsv
+#       ->  /usr/bin, /usr/share/bluefin/schedulers.tsv
 #   /binaries/scx/{LICENSES,SOURCE,BUILDINFO}
-#       ->  /usr/share/licenses/dakota-layers-scx/
+#       ->  /usr/share/licenses/bluefin-scx/
 #           (the GPL-2.0 text must ship with the binaries)
-#   /src/scx/libexec/*                    ->  /usr/libexec/dakota-layers/
+#   /src/scx/libexec/*                    ->  /usr/libexec/bluefin/
 #   /src/scx/scx@.service                 ->  /usr/lib/systemd/system/
-#   /src/scx/00-dakota-layers-scx.preset  ->  /usr/lib/systemd/system-preset/
+#   /src/scx/00-bluefin-scx.preset  ->  /usr/lib/systemd/system-preset/
 #
 # Nothing is enabled or started. gen-schedulers.sh runs next (registry, unit drop-ins, polkit
 # rule).
@@ -58,10 +58,10 @@ done
 for f in "${scx}"/bin/*; do
 	grep -qxF "$(basename "${f}")" <<<"${listed}" || err "${f} is not listed in schedulers.tsv"
 done
-install -Dm0644 "${scx}/schedulers.tsv" "${dest}/usr/share/dakota-layers/schedulers.tsv"
+install -Dm0644 "${scx}/schedulers.tsv" "${dest}/usr/share/bluefin/schedulers.tsv"
 
-# Licenses, SOURCE and BUILDINFO go to /usr/share/licenses/dakota-layers-scx.
-lic=${dest}/usr/share/licenses/dakota-layers-scx
+# Licenses, SOURCE and BUILDINFO go to /usr/share/licenses/bluefin-scx.
+lic=${dest}/usr/share/licenses/bluefin-scx
 install -d "${lic}"
 cp -a "${scx}/LICENSES/." "${lic}/"
 install -m0644 "${scx}/SOURCE" "${scx}/BUILDINFO" "${lic}/"
@@ -69,9 +69,9 @@ grep -rqF 'GNU GENERAL PUBLIC LICENSE' "${lic}" || err "no GPL text shipped with
 
 # This repo's own files: helper scripts, the template unit and the preset.
 for f in "${src}"/libexec/*; do
-	install -Dm0755 "${f}" "${dest}/usr/libexec/dakota-layers/$(basename "${f}")"
+	install -Dm0755 "${f}" "${dest}/usr/libexec/bluefin/$(basename "${f}")"
 done
 install -Dm0644 "${src}/scx@.service" "${dest}/usr/lib/systemd/system/scx@.service"
-install -Dm0644 "${src}/00-dakota-layers-scx.preset" "${dest}/usr/lib/systemd/system-preset/00-dakota-layers-scx.preset"
+install -Dm0644 "${src}/00-bluefin-scx.preset" "${dest}/usr/lib/systemd/system-preset/00-bluefin-scx.preset"
 
 echo "Installed the sched_ext schedulers: $(tr '\n' ' ' <<<"${listed}")"

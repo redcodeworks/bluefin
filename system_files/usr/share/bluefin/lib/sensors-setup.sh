@@ -3,7 +3,7 @@
 set -uo pipefail
 
 # The shared menu helpers; optional. Without them menu_confirm answers "no" (the default).
-menu_lib="${OCTARINE_MENU_LIB:-/usr/share/dakota-layers/lib/menu.sh}"
+menu_lib="${OCTARINE_MENU_LIB:-/usr/share/bluefin/lib/menu.sh}"
 # shellcheck source=/dev/null
 if [ -r "$menu_lib" ]; then . "$menu_lib"; fi
 if ! declare -F menu_confirm >/dev/null; then menu_confirm() { return 1; }; fi

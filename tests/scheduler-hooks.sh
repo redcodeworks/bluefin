@@ -13,8 +13,8 @@ set -uo pipefail
 
 # The repository root, the hook directory and the recipe script under test.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-lib=${root}/system_files/usr/libexec/dakota-layers
-sched=${root}/system_files/usr/share/dakota-layers/lib/scheduler.sh
+lib=${root}/system_files/usr/libexec/bluefin
+sched=${root}/system_files/usr/share/bluefin/lib/scheduler.sh
 
 # T: scratch directory (removed on exit) with the fake sysfs, registry, state and stubs.
 T=$(mktemp -d)

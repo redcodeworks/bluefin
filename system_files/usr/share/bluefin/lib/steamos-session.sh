@@ -16,7 +16,7 @@ set -uo pipefail
 # dest: the file written; src: the documented defaults; begin/end: the marker lines of the
 # managed block.
 dest=${STEAMOS_SESSION_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/environment.d/10-steamos-session.conf}
-src=/usr/share/dakota-layers/steamos-session.conf
+src=/usr/share/bluefin/steamos-session.conf
 begin="# >>> dakota-layers: ujust steamos-session (managed lines; the command rewrites only this block, lines outside it are yours)"
 end="# <<< dakota-layers: ujust steamos-session"
 usage="Usage: ujust steamos-session [WIDTHxHEIGHT@HZ] [--show] [--reset] [--dry-run] [--help]"

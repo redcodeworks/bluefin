@@ -12,9 +12,9 @@ set -uo pipefail
 
 # The repository root, the wrapper directory, the recipe script and the documented defaults.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-lib=${root}/system_files/usr/libexec/dakota-layers
-rec=${root}/system_files/usr/share/dakota-layers/lib/steamos-session.sh
-defaults=${root}/system_files/usr/share/dakota-layers/steamos-session.conf
+lib=${root}/system_files/usr/libexec/bluefin
+rec=${root}/system_files/usr/share/bluefin/lib/steamos-session.sh
+defaults=${root}/system_files/usr/share/bluefin/steamos-session.conf
 
 # T: scratch directory (removed on exit) with the fake home, sysfs, registry, /proc and stubs.
 T=$(mktemp -d)
@@ -222,7 +222,7 @@ echo "ok session: graphical-session.target stopped once when active, not touched
 # The run file the wrapper writes (its pid and its child's); fake_proc PID fakes /proc/PID/cmdline
 # of the wrapper; exitrun runs steamos-exit, which must always exit 0.
 runfile=${T}/xdg/dakota-steamos-session.run
-fake_proc() { mkdir -p "${T}/proc/$1"; printf 'bash\0/usr/libexec/dakota-layers/steamos-session\0' > "${T}/proc/$1/cmdline"; }
+fake_proc() { mkdir -p "${T}/proc/$1"; printf 'bash\0/usr/libexec/bluefin/steamos-session\0' > "${T}/proc/$1/cmdline"; }
 exitrun() { "${E[@]}" "$@" "${lib}/steamos-exit" > "${T}/exit.out" 2>&1; local rc=$?; [ "${rc}" -eq 0 ] || die "steamos-exit exited ${rc}, it must always exit 0"; }
 reset; exitrun
 grep -q "no SteamOS session is running" "${T}/exit.out" || die "no clear message without a session"

@@ -184,7 +184,7 @@ jobs:
           kb=$(du -sk "${d}" | cut -f1)
           echo "BuildStream artifact store: $((kb / 1024)) MiB (was $((${BEFORE_KB:-0} / 1024)) MiB before the build)" | tee -a "${GITHUB_STEP_SUMMARY}"
           if [ "${kb}" -gt $((1536 * 1024)) ]; then
-            echo "::warning::the artifact store is over 1.5 GiB: not saved. Reset it with: gh cache list -R redcodeworks/dakota-layers, gh cache delete <id> (the next testing run starts from scratch and saves a small one)"
+            echo "::warning::the artifact store is over 1.5 GiB: not saved. Reset it with: gh cache list -R redcodeworks/bluefin, gh cache delete <id> (the next testing run starts from scratch and saves a small one)"
             echo "save=false" >> "${GITHUB_OUTPUT}"
           elif [ "${kb}" -le "${BEFORE_KB:-0}" ]; then
             echo "nothing new was built: not saved"; echo "save=false" >> "${GITHUB_OUTPUT}"

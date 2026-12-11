@@ -1,4 +1,4 @@
-# Personal recipes, loaded by Dakota's /usr/share/ublue-os/just/00-entry.just (import? of 60-custom.just); scripts live in /usr/share/dakota-layers.
+# Personal recipes, loaded by Dakota's /usr/share/ublue-os/just/00-entry.just (import? of 60-custom.just); scripts live in /usr/share/bluefin.
 
 # Copy Windows' boot files to Dakota's ESP for the boot menu (--help)
 [group('System')]
@@ -6,7 +6,7 @@
 windows-boot-sync *args:
     #!/usr/bin/env bash
     set -uo pipefail
-    lib=/usr/share/dakota-layers/lib/windows-boot-sync.sh
+    lib=/usr/share/bluefin/lib/windows-boot-sync.sh
     case "${1:-}" in
         help | --help | -h) bash "$lib" --help; exit 0 ;;
     esac
@@ -18,7 +18,7 @@ windows-boot-sync *args:
 [positional-arguments]
 device-access *args:
     #!/usr/bin/env bash
-    d=/usr/share/dakota-layers
+    d=/usr/share/bluefin
     export OCTARINE_MENU_LIB="$d/lib/menu.sh" DEVICE_ACCESS_DATA="$d/udev"
     exec bash "$d/lib/device-access.sh" "$@"
 
@@ -27,7 +27,7 @@ device-access *args:
 [positional-arguments]
 wake-on-lan *args:
     #!/usr/bin/env bash
-    d=/usr/share/dakota-layers
+    d=/usr/share/bluefin
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/wake-on-lan.sh" "$@"
 
@@ -36,7 +36,7 @@ wake-on-lan *args:
 [positional-arguments]
 sensors-setup *args:
     #!/usr/bin/env bash
-    d=/usr/share/dakota-layers
+    d=/usr/share/bluefin
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/sensors-setup.sh" "$@"
 
@@ -45,7 +45,7 @@ sensors-setup *args:
 [positional-arguments]
 gnome-candy *args:
     #!/usr/bin/env bash
-    d=/usr/share/dakota-layers
+    d=/usr/share/bluefin
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/gnome-candy.sh" "$@"
 
@@ -74,7 +74,7 @@ gamemode-setup *args:
 [positional-arguments]
 scheduler *args:
     #!/usr/bin/env bash
-    d=/usr/share/dakota-layers
+    d=/usr/share/bluefin
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/scheduler.sh" "$@"
 
@@ -83,13 +83,13 @@ scheduler *args:
 [positional-arguments]
 steamos-session *args:
     #!/usr/bin/env bash
-    exec bash /usr/share/dakota-layers/lib/steamos-session.sh "$@"
+    exec bash /usr/share/bluefin/lib/steamos-session.sh "$@"
 
 # Turn the Cockpit web console (a privileged container, off by default) on or off (--help)
 [group('System')]
 [positional-arguments]
 cockpit *args:
     #!/usr/bin/env bash
-    d=/usr/share/dakota-layers
+    d=/usr/share/bluefin
     export OCTARINE_MENU_LIB="$d/lib/menu.sh"
     exec bash "$d/lib/cockpit.sh" "$@"

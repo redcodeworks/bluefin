@@ -2,14 +2,14 @@
 # `ujust scheduler` (recipe in /usr/share/ublue-os/just/60-custom.just): choose the sched_ext
 # scheduler at boot and while GameMode runs.
 #
-# Ported from octarine-os; the registry is /usr/share/dakota-layers/schedulers.d (generated at
+# Ported from octarine-os; the registry is /usr/share/bluefin/schedulers.d (generated at
 # image build from schedulers.tsv). Paths can be moved with SCHEDULER_* variables for the
 # tests.
 set -uo pipefail
 
 # The shared menu helpers; without them menu_one reports "no menu" (status 3) and
 # menu_confirm answers no.
-menu_lib="${OCTARINE_MENU_LIB:-/usr/share/dakota-layers/lib/menu.sh}"
+menu_lib="${OCTARINE_MENU_LIB:-/usr/share/bluefin/lib/menu.sh}"
 # shellcheck source=/dev/null
 if [ -r "$menu_lib" ]; then . "$menu_lib"; fi
 if ! declare -F menu_ready_one >/dev/null; then
@@ -20,7 +20,7 @@ fi
 
 # Locations (overridable for the tests): the registry, the kernel's sched_ext sysfs directory,
 # the state directory with the markers, and the per-user GameMode choice file.
-registry="${SCHEDULER_REGISTRY:-/usr/share/dakota-layers/schedulers.d}"
+registry="${SCHEDULER_REGISTRY:-/usr/share/bluefin/schedulers.d}"
 sysfs="${SCHEDULER_SYSFS:-/sys/kernel/sched_ext}"
 state_dir="${SCHEDULER_STATE_DIR:-/var/lib/dakota-layers}"
 conf="${SCHEDULER_USER_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/dakota-layers/scheduler.conf}"

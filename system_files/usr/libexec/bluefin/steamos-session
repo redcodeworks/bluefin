@@ -2,7 +2,7 @@
 # SteamOS session: Steam Big Picture as a GDM session with gamescope as the compositor (--backend drm), both run INSIDE the rootless distrobox `steambox`
 # (Dakota has no Steam and no gamescope on the host). Started by /usr/share/wayland-sessions/steamos.desktop. Ported from octarine-os's gamescope-session.
 # Settings are VAR=value lines read from, in this order, later files overriding earlier ones (the scheme of Bazzite and ChimeraOS):
-#   1. /usr/share/dakota-layers/steamos-session.conf   the defaults and the documentation of every variable (read it)
+#   1. /usr/share/bluefin/steamos-session.conf   the defaults and the documentation of every variable (read it)
 #   2. /etc/environment.d/*.conf                       system wide, sorted by name
 #   3. ~/.config/environment.d/*.conf                  yours, for example 10-steamos-session.conf (ujust steamos-session writes it)
 # The files are PARSED, never sourced: only the known variables are taken, `export ` and one pair of quotes are accepted, anything else is ignored.
@@ -14,7 +14,7 @@
 set -uo pipefail
 
 tag=dakota-steamos-session
-libexec=${DAKOTA_STEAMOS_LIBEXEC:-/usr/libexec/dakota-layers}
+libexec=${DAKOTA_STEAMOS_LIBEXEC:-/usr/libexec/bluefin}
 box=${STEAMBOX:-steambox}
 sched_lib=false
 # shellcheck source=/dev/null
@@ -25,7 +25,7 @@ log() {
 	echo "${tag}: $*" >&2
 }
 
-defaults=${DAKOTA_STEAMOS_DEFAULTS:-/usr/share/dakota-layers/steamos-session.conf}
+defaults=${DAKOTA_STEAMOS_DEFAULTS:-/usr/share/bluefin/steamos-session.conf}
 system_dir=${DAKOTA_STEAMOS_SYSTEM_DIR:-/etc/environment.d}
 user_dir=${DAKOTA_STEAMOS_USER_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/environment.d}
 drm_dir=${DAKOTA_STEAMOS_DRM:-/sys/class/drm}
@@ -105,7 +105,7 @@ if ! command -v distrobox >/dev/null 2>&1; then
 	exit 1
 fi
 if ! timeout "${DAKOTA_STEAMOS_BOX_TIMEOUT:-120}" distrobox enter -n "${box}" -- sh -c 'command -v gamescope >/dev/null 2>&1 && test -x /usr/bin/steam'; then
-	log "the distrobox '${box}' is missing or has no /usr/bin/steam or no gamescope (or it did not start in time): create it and install both in it, see /usr/share/dakota-layers/steamos-session.conf"
+	log "the distrobox '${box}' is missing or has no /usr/bin/steam or no gamescope (or it did not start in time): create it and install both in it, see /usr/share/bluefin/steamos-session.conf"
 	exit 1
 fi
 

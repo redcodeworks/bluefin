@@ -121,7 +121,7 @@ if [ "$mode" = no ]; then
     exit 0
 fi
 if [ "$mode" != yes ]; then
-    menu_lib="${OCTARINE_MENU_LIB:-/usr/share/dakota-layers/lib/menu.sh}"
+    menu_lib="${OCTARINE_MENU_LIB:-/usr/share/bluefin/lib/menu.sh}"
     # shellcheck source=/dev/null
     if [ -r "$menu_lib" ]; then . "$menu_lib"; fi
     if ! declare -F menu_confirm >/dev/null || ! menu_confirm "Apply?" y; then

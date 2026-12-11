@@ -9,7 +9,7 @@
 #       ->  /usr/lib/extest/lib/x86_64-linux-gnu/libextest.so
 #           (Dakota's loader $LIB; the same file)
 #   /binaries/extest/{LICENSES,SOURCE,BUILDINFO}
-#       ->  /usr/share/licenses/dakota-layers-extest/
+#       ->  /usr/share/licenses/bluefin-extest/
 #           (the MIT text must ship with the library)
 #
 # Mode 0755, like shared libraries elsewhere on the system.
@@ -41,8 +41,8 @@ for f in lib64/libextest.so lib/x86_64-linux-gnu/libextest.so; do
 done
 cmp "${dest}/usr/lib/extest/lib64/libextest.so" "${dest}/usr/lib/extest/lib/x86_64-linux-gnu/libextest.so" || err "the two libextest.so files differ"
 
-# Licenses, SOURCE and BUILDINFO go to /usr/share/licenses/dakota-layers-extest.
-lic=${dest}/usr/share/licenses/dakota-layers-extest
+# Licenses, SOURCE and BUILDINFO go to /usr/share/licenses/bluefin-extest.
+lic=${dest}/usr/share/licenses/bluefin-extest
 install -d "${lic}"
 cp -a "${ext}/LICENSES/." "${lic}/"
 install -m0644 "${ext}/SOURCE" "${ext}/BUILDINFO" "${lic}/"

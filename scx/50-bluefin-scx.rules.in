@@ -1,4 +1,4 @@
-// TEMPLATE. scripts/gen-schedulers.sh turns this file into /usr/share/polkit-1/rules.d/50-dakota-layers-scx.rules at image build,
+// TEMPLATE. scripts/gen-schedulers.sh turns this file into /usr/share/polkit-1/rules.d/50-bluefin-scx.rules at image build,
 // replacing the placeholder in the unit regex below with the exact alternation of the registry's instance names: only real, shipped
 // schedulers match, so adding a scheduler stays one line in bins/scx/schedulers.tsv of the scx config in bins/scx/.
 // Let the logged-in wheel user start and stop the sched_ext scheduler units scx@<name>.service without a prompt, so a

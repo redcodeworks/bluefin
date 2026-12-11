@@ -5,14 +5,14 @@
 #
 # The per-user choice is GAMEMODE_SCHED=skip|none|<instance>, parsed (never sourced) from that
 # file; absent means skip. An instance name must equal a registry entry
-# (/usr/share/dakota-layers/schedulers.d). Switching uses
+# (/usr/share/bluefin/schedulers.d). Switching uses
 # `systemctl start|stop scx@<instance>.service`, which the polkit rule
-# 50-dakota-layers-scx.rules allows for the active wheel user without a prompt.
+# 50-bluefin-scx.rules allows for the active wheel user without a prompt.
 #
 # Paths can be moved with DAKOTA_SCX_* variables for the tests.
 
 # Locations (overridable for the tests) and timeouts in seconds.
-SCX_REGISTRY=${DAKOTA_SCX_REGISTRY:-/usr/share/dakota-layers/schedulers.d}
+SCX_REGISTRY=${DAKOTA_SCX_REGISTRY:-/usr/share/bluefin/schedulers.d}
 SCX_SYSFS=${DAKOTA_SCX_SYSFS:-/sys/kernel/sched_ext}
 SCX_STATE=${DAKOTA_SCX_STATE:-/var/lib/dakota-layers}
 USER_CONF=${DAKOTA_SCX_USER_CONF:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/dakota-layers/scheduler.conf}
@@ -31,7 +31,7 @@ log() {
 notify_failure() {
 	log "$*"
 	if command -v notify-send >/dev/null 2>&1; then
-		notify-send -a "dakota-layers" "Scheduler switch failed" "$*" 2>/dev/null || true
+		notify-send -a "bluefin" "Scheduler switch failed" "$*" 2>/dev/null || true
 	fi
 }
 

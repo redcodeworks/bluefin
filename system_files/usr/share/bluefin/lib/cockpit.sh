@@ -4,7 +4,7 @@
 set -uo pipefail
 
 # The shared menu helpers (gum menus, confirm prompt); optional.
-menu_lib="${OCTARINE_MENU_LIB:-/usr/share/dakota-layers/lib/menu.sh}"
+menu_lib="${OCTARINE_MENU_LIB:-/usr/share/bluefin/lib/menu.sh}"
 # shellcheck source=/dev/null
 if [ -r "$menu_lib" ]; then . "$menu_lib"; fi
 

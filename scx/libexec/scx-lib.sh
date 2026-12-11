@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Shared helpers of the sched_ext scheduler units (ported from octarine-os). Sourced, never
 # run. Root units use it, so it only ever reads root-owned files: the registry
-# (/usr/share/dakota-layers/schedulers.d/<instance>.conf, generated at image build from
+# (/usr/share/bluefin/schedulers.d/<instance>.conf, generated at image build from
 # schedulers.tsv), the kernel's sysfs and /var/lib/dakota-layers. No user-writable file and no
 # user environment is read here.
 #
@@ -13,11 +13,11 @@
 # clean environment, so nothing of the kind is set in production.
 
 # Locations (overridable for the tests) and limits.
-SCX_REGISTRY=${DAKOTA_SCX_REGISTRY:-/usr/share/dakota-layers/schedulers.d}
+SCX_REGISTRY=${DAKOTA_SCX_REGISTRY:-/usr/share/bluefin/schedulers.d}
 SCX_SYSFS=${DAKOTA_SCX_SYSFS:-/sys/kernel/sched_ext}
 SCX_BTF=${DAKOTA_SCX_BTF:-/sys/kernel/btf/vmlinux}
 SCX_STATE=${DAKOTA_SCX_STATE:-/var/lib/dakota-layers}
-SCX_RUN_DIR=${DAKOTA_SCX_RUN:-/run/dakota-layers}
+SCX_RUN_DIR=${DAKOTA_SCX_RUN:-/run/bluefin}
 SCX_MAX_FAILURES=${DAKOTA_SCX_MAX_FAILURES:-3}
 SCX_VERIFY_SECONDS=${DAKOTA_SCX_VERIFY_SECONDS:-5}
 SCX_IDLE_SECONDS=${DAKOTA_SCX_IDLE_SECONDS:-8}

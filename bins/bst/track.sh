@@ -24,7 +24,7 @@ el="${1:?element name, e.g. extest or scx}"
 
 podman_cmd="${PODMAN:-podman}"
 image="${BST2_IMAGE:-registry.gitlab.com/freedesktop-sdk/infrastructure/freedesktop-sdk-docker-images/bst2}"
-cache="${BST_TRACK_CACHE:-${HOME}/.cache/dakota-layers-bst-track}"
+cache="${BST_TRACK_CACHE:-${HOME}/.cache/bluefin-bst-track}"
 mkdir -p "${cache}"
 
 # Track inside the container: bins/bst is mounted read-write, so the element file is updated

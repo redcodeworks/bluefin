@@ -8,7 +8,7 @@ set -uo pipefail
 
 # The repository root and the script under test.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-rec=${root}/system_files/usr/share/dakota-layers/lib/cockpit.sh
+rec=${root}/system_files/usr/share/bluefin/lib/cockpit.sh
 
 # T: scratch directory (removed on exit) holding the stubs and the log of their calls.
 T=$(mktemp -d)
