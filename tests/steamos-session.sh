@@ -1,20 +1,33 @@
 #!/usr/bin/env bash
-# Behavior tests of the SteamOS session: the wrapper steamos-session (composed distrobox/gamescope command, settings files, invalid values, missing box, scheduler
-# on/off and restore), the helper steamos-exit (no session, session ended by steam -shutdown, session that stays, stale run file) and the recipe script
-# steamos-session.sh. Everything runs under `env -i` (no D-Bus session) in a temp dir with stubs first on PATH that record their calls; notify-send, sudo, pkexec,
-# journalctl, powerprofilesctl, steam and gamescope on the host must never be called (a test never touches the desktop, the journal or systemd: lesson of PR #41).
+# Behavior tests of the SteamOS session: the wrapper steamos-session (composed
+# distrobox/gamescope command, settings files, invalid values, missing box, scheduler on/off
+# and restore), the helper steamos-exit (no session, session ended by steam -shutdown, session
+# that stays, stale run file) and the recipe script steamos-session.sh.
+#
+# Everything runs under `env -i` (no D-Bus session) in a temp dir with stubs first on PATH
+# that record their calls; notify-send, sudo, pkexec, journalctl, powerprofilesctl, steam and
+# gamescope on the host must never be called (a test never touches the desktop, the journal
+# or systemd: lesson of PR #41).
 set -uo pipefail
+
+# The repository root, the wrapper directory, the recipe script and the documented defaults.
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 lib=${root}/system_files/usr/libexec/dakota-layers
 rec=${root}/system_files/usr/share/dakota-layers/lib/steamos-session.sh
 defaults=${root}/system_files/usr/share/dakota-layers/steamos-session.conf
+
+# T: scratch directory (removed on exit) with the fake home, sysfs, registry, /proc and stubs.
 T=$(mktemp -d)
 trap 'rm -rf "${T}"' EXIT
 mkdir -p "${T}/bin" "${T}/home" "${T}/xdg" "${T}/sysenv" "${T}/userenv" "${T}/drm" "${T}/reg" "${T}/sys/root" "${T}/enabled" "${T}/run" "${T}/proc"
+
+# Two fake registry entries and a fake sysfs state.
 for n in rusty lavd; do printf 'DESCRIPTION=%s test\nMIN_KERNEL=\n' "${n}" > "${T}/reg/${n}.conf"; done
 echo enabled > "${T}/sys/state"
 
-# stubs
+# ---- stubs
+# distrobox: answers the box pre-check (STUB_BOX=ok or not), records `steam -shutdown` calls and
+# the gamescope command line; while it "runs the game" it waits for the scheduler switch.
 cat > "${T}/bin/distrobox" <<'S'
 #!/bin/bash
 case "$*" in
@@ -27,6 +40,9 @@ for _ in $(seq 1 30); do grep -q "${STUB_WANT_OPS:-lavd}" "${T}/sys/root/ops" 2>
 cat "${T}/sys/root/ops" > "${T}/ops-during" 2>/dev/null
 exit "${STUB_GAMESCOPE_RC:-0}"
 S
+
+# systemctl: --user calls only log (graphical-session.target answers STUB_GS); system calls
+# keep the scheduler state in the fake sysfs.
 cat > "${T}/bin/systemctl" <<'S'
 #!/bin/bash
 if [ "$1" = --user ]; then
@@ -45,25 +61,42 @@ case "${verb}" in
 esac
 exit 0
 S
+
+# kill: logs the call; `kill -0 PID` succeeds only for the pids listed in the "alive" file.
 cat > "${T}/bin/kill" <<'S'
 #!/bin/sh
 echo "$*" >> "${T}/kill.calls"
 if [ "$1" = -0 ]; then grep -qx "$2" "${T}/alive" 2>/dev/null; exit $?; fi
 exit 0
 S
+
+# logger records its arguments; gdbus fails (no GNOME session); the tools below must never be
+# called and log to forbidden.calls.
 printf '#!/bin/sh\necho "$*" >> "%s/logger.calls"\n' "${T}" > "${T}/bin/logger"
 printf '#!/bin/sh\nexit 1\n' > "${T}/bin/gdbus"
 for n in notify-send sudo pkexec journalctl powerprofilesctl steam gamescope; do printf '#!/bin/sh\necho "%s $*" >> "%s/forbidden.calls"\nexit 1\n' "${n}" "${T}" > "${T}/bin/${n}"; done
 chmod +x "${T}/bin/"*
 
+# The scrubbed environment every script runs in, with the test overrides of the wrapper.
 E=(env -i PATH="${T}/bin:/usr/bin:/bin" HOME="${T}/home" XDG_RUNTIME_DIR="${T}/xdg" T="${T}"
     DAKOTA_STEAMOS_DEFAULTS="${defaults}" DAKOTA_STEAMOS_SYSTEM_DIR="${T}/sysenv" DAKOTA_STEAMOS_USER_DIR="${T}/userenv" DAKOTA_STEAMOS_LIBEXEC="${lib}" DAKOTA_STEAMOS_DRM="${T}/drm"
     DAKOTA_STEAMOS_WAIT=1 DAKOTA_STEAMOS_PROC="${T}/proc"
     DAKOTA_SCX_REGISTRY="${T}/reg" DAKOTA_SCX_SYSFS="${T}/sys" DAKOTA_SCX_STATE="${T}/st" DAKOTA_SCX_RUN_DIR="${T}/run" DAKOTA_SCX_ACTIVE_WAIT=2 DAKOTA_SCX_USER_CONF="${T}/none.conf")
-die() { echo "FAIL: $*" >&2; exit 1; }
+# die MESSAGE: report a failed check and stop.
+die() {
+    echo "FAIL: $*" >&2
+    exit 1
+}
+
+# reset: remove every recorded call and file of the previous scenario.
 reset() { rm -f "${T}/box.calls" "${T}/box.precheck" "${T}/box.shutdown" "${T}/logger.calls" "${T}/systemctl.calls" "${T}/user.calls" "${T}/kill.calls" "${T}/ops-during" "${T}/xdg/"* "${T}/userenv/"* "${T}/enabled/"* "${T}/alive"
     : > "${T}/sys/root/ops"; rm -f "${T}/run/"*; rm -rf "${T}/drm/"* "${T}/home/.local"; }
+
+# session [VAR=value...]: run the wrapper in the scrubbed environment (extra variables first).
 session() { "${E[@]}" "$@" "${lib}/steamos-session" 2> "${T}/session.err"; }
+
+# The two fixed parts of the command the wrapper composes: bus is the link of the host system
+# bus into the box, prep the box-side preparation (X11 fix helper and hostname).
 bus="if [ ! -S /run/dbus/system_bus_socket ] && [ -S /run/host/run/dbus/system_bus_socket ]; then timeout 10 sudo -n sh -c 'mkdir -p /run/dbus && ln -sfn /run/host/run/dbus/system_bus_socket /run/dbus/system_bus_socket' || echo \"dakota-steamos-session: could not link /run/host/run/dbus/system_bus_socket to /run/dbus/system_bus_socket in the box (sudo -n sh -c failed): libseat will not find logind\" >&2; fi; "
 prep='{ [ ! -x /usr/local/bin/steambox-x11-fix ] || sudo -n /usr/local/bin/steambox-x11-fix; }; sudo -n hostname "$(cat /run/host/etc/hostname)" 2>/dev/null || true; '
 
@@ -152,7 +185,9 @@ echo "ok session: a quick gamescope failure is logged with where to look"
 
 # 4. a missing box (or no steam/gamescope in it): a clear log line, exit non-zero, nothing started, no run file
 reset
-reset; "${E[@]}" STUB_BOX=missing "${lib}/steamos-session" 2> "${T}/session.err"; [ $? -ne 0 ] || die "a missing box must exit non-zero"
+reset
+"${E[@]}" STUB_BOX=missing "${lib}/steamos-session" 2> "${T}/session.err"
+[ $? -ne 0 ] || die "a missing box must exit non-zero"
 grep -q "missing or has no /usr/bin/steam or no gamescope" "${T}/logger.calls" || die "the missing box was not logged clearly"
 [ ! -e "${T}/box.calls" ] || die "gamescope was started although the box check failed"
 [ ! -e "${T}/xdg/dakota-steamos-session.run" ] || die "a run file exists for a session that never started"
@@ -184,6 +219,8 @@ if grep -q ' stop ' "${T}/user.calls" 2>/dev/null; then die "an inactive graphic
 echo "ok session: graphical-session.target stopped once when active, not touched when inactive"
 
 # 6. steamos-exit
+# The run file the wrapper writes (its pid and its child's); fake_proc PID fakes /proc/PID/cmdline
+# of the wrapper; exitrun runs steamos-exit, which must always exit 0.
 runfile=${T}/xdg/dakota-steamos-session.run
 fake_proc() { mkdir -p "${T}/proc/$1"; printf 'bash\0/usr/libexec/dakota-layers/steamos-session\0' > "${T}/proc/$1/cmdline"; }
 exitrun() { "${E[@]}" "$@" "${lib}/steamos-exit" > "${T}/exit.out" 2>&1; local rc=$?; [ "${rc}" -eq 0 ] || die "steamos-exit exited ${rc}, it must always exit 0"; }
@@ -215,6 +252,7 @@ if grep -q TERM "${T}/kill.calls" 2>/dev/null; then die "SIGTERM for a recycled 
 echo "ok exit: stale run file (dead or recycled pid) ignored and removed, nothing signalled"
 
 # 7. the recipe script: write, keep other lines, idempotence, replace with backup, show, reset, dry run, no mode without a session
+# The recipe script runs in its own scrubbed environment with the config file in a temp dir.
 rc_env=(env -i PATH="${T}/bin:/usr/bin:/bin" HOME="${T}/home" STEAMOS_SESSION_CONF="${T}/rec/10-steamos-session.conf" TMPDIR="${T}")
 r() { "${rc_env[@]}" bash "${rec}" "$@"; }
 rm -rf "${T}/rec"
