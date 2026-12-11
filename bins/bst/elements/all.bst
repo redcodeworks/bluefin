@@ -9,4 +9,3 @@ depends:
 - fuse2.bst
 - pcp.bst
 - niri.bst
-- noctalia.bst

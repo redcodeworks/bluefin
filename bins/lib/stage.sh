@@ -5,7 +5,6 @@
 #   stage.sh --out DIR --env upstream.env --src SRCDIR
 #            --bin <path in SRCDIR>:<path in the image>     (repeat; installed mode 0755)
 #            --license <path in SRCDIR>:<name in /LICENSES>  (repeat)
-#            --source <text>                                 (repeat; a line appended to SOURCE, e.g. a statically linked library: name, url, version, pin)
 #            --info <text>                                   (repeat; a line added to BUILDINFO, e.g. the build targets)
 #
 # SOURCE: repository URL (what was built from: the fork for extest), upstream URL (the project being followed), tag (a
@@ -17,7 +16,7 @@ here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 source "${here}/upstream-env.sh"
 
 out="" envfile="" src=""
-bins=() licenses=() infos=() sources=()
+bins=() licenses=() infos=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --out) out=$2; shift 2 ;;
@@ -26,7 +25,6 @@ while [[ $# -gt 0 ]]; do
         --bin) bins+=("$2"); shift 2 ;;
         --license) licenses+=("$2"); shift 2 ;;
         --info) infos+=("$2"); shift 2 ;;
-        --source) sources+=("$2"); shift 2 ;;
         *) echo "stage.sh: unknown argument $1" >&2; exit 2 ;;
     esac
 done
@@ -53,7 +51,6 @@ done
     echo "upstream=https://github.com/${UPSTREAM_WATCH}"
     echo "tag=${UPSTREAM_TAG}"
     echo "commit=${UPSTREAM_COMMIT}"
-    for line in "${sources[@]}"; do echo "${line}"; done
 } > "${out}/SOURCE"
 
 tool() { if command -v "$1" > /dev/null; then "$@" 2>&1 | head -n1; else echo "not installed"; fi; }
