@@ -5,6 +5,12 @@
 # so a build never ships `unknown`. Test it on its own with a bare reference (no docker:// prefix): scripts/read-base-labels.sh ghcr.io/projectbluefin/dakota:stable
 set -euo pipefail
 ref="${1:?usage: read-base-labels.sh <image reference>}"
+# skopeo refuses a reference with both a tag and a digest (`name:tag@sha256:...`): drop the tag, keep the digest. Only a tag in the last path component counts, so a registry host:port stays.
+if [[ "${ref}" == *@sha256:* ]]; then
+  name="${ref%%@*}"; digest="${ref#*@}"
+  if [[ "${name}" == */* && "${name##*/}" == *:* ]]; then name="${name%:*}"; fi
+  ref="${name}@${digest}"
+fi
 label() { skopeo inspect --format "{{ index .Labels \"$1\" }}" "docker://${ref}"; }
 version=$(label org.opencontainers.image.version)
 revision=$(label org.opencontainers.image.revision)

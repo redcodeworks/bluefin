@@ -168,16 +168,26 @@ for _what, _ok in (
 if not _rbl.is_file() or not os.access(_rbl, os.X_OK):
     fail("scripts/read-base-labels.sh must exist and be executable")
 else:
+    _stubsrc = '#!/usr/bin/env bash\nr="${@: -1}"; r="${r#docker://}"; n="${r%%@*}"; if [[ "$r" == *@* && "${n##*/}" == *:* ]]; then echo "Docker references with both a tag and a digest are currently not supported" >&2; exit 1; fi\ncase "$*" in *image.version*) echo "$STUB_VERSION";; *image.revision*) echo "$STUB_REVISION";; esac\n'
     # the real script against a stub skopeo that prints a chosen label value
     with tempfile.TemporaryDirectory() as _sd:
         _stub = pathlib.Path(_sd) / "skopeo"
-        _stub.write_text('#!/usr/bin/env bash\ncase "$*" in *image.version*) echo "$STUB_VERSION";; *image.revision*) echo "$STUB_REVISION";; esac\n')
+        _stub.write_text(_stubsrc)
         _stub.chmod(0o755)
         _good = "a1d710dc4462bb57483be21404d64c51c9961b43"
         for _v, _r, _want in (("20261210", _good, 0), ("", _good, 1), ("<no value>", _good, 1), ("20261210", "", 1), ("20261210", "abc", 1), ("v1", _good, 1)):
             _res = subprocess.run(["bash", str(_rbl), "ghcr.io/x/y:stable"], capture_output=True, text=True, env={"PATH": f"{_sd}:/usr/bin:/bin", "STUB_VERSION": _v, "STUB_REVISION": _r})
             if _res.returncode != _want or (_want == 0 and _res.stdout.split() != ["version=" + _v, "revision=" + _r]) or (_want == 1 and "::error::" not in _res.stdout):
                 fail(f"read-base-labels.sh with version '{_v}' revision '{_r}': exit {_res.returncode}, output {_res.stdout!r}")
+    _dg = "@sha256:" + "a" * 64
+    with tempfile.TemporaryDirectory() as _sd:
+        _stub = pathlib.Path(_sd) / "skopeo"
+        _stub.write_text(_stubsrc)
+        _stub.chmod(0o755)
+        for _ref in ("ghcr.io/x/y:stable" + _dg, "ghcr.io/x/y" + _dg, "ghcr.io/x/y:stable", "localhost:5000/x/y" + _dg, "localhost:5000/x/y:stable" + _dg):
+            _res = subprocess.run(["bash", str(_rbl), _ref], capture_output=True, text=True, env={"PATH": f"{_sd}:/usr/bin:/bin", "STUB_VERSION": "20261210", "STUB_REVISION": _good})
+            if _res.returncode != 0 or _res.stdout.split() != ["version=20261210", "revision=" + _good]:
+                fail(f"read-base-labels.sh with reference {_ref}: exit {_res.returncode}, {_res.stdout!r} {_res.stderr!r}")
 print("ok version identity labels, permanent tags, read-base-labels.sh")
 
 # the pinned dakota-bins is checked against the base of every image build, and the Dakota commit pin is compared with :stable on the schedule
