@@ -130,6 +130,14 @@ jobs:
           key: bst-artifacts-${{ runner.os }}-${{ github.run_id }}
           restore-keys: |
             bst-artifacts-${{ runner.os }}-
+      # actions/cache restores as the runner user, the build container runs as root and its git refuses repositories of another owner ("dubious ownership", run 48678530720): hand the restored
+      # directories to root (local-build.sh also trusts every directory through GIT_CONFIG_*, so either one alone is enough)
+      - name: Hand the restored caches to root
+        run: |
+          set -euo pipefail
+          for d in /tmp/bstwork/cache/sources /tmp/bstartifacts; do
+            if [ -d "${d}" ]; then sudo chown -R 0:0 "${d}"; fi
+          done
       - name: Size of the artifact store before the build
         id: bstartbefore
         run: |
