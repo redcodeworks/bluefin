@@ -2,7 +2,7 @@ kind: manual
 
 # The sched_ext schedulers of bins/scx/schedulers.tsv (sched-ext/scx, GPL-2.0), Rust with BPF programs: scx_rusty scx_lavd scx_cake scx_bpfland scx_cosmos scx_flash scx_p2dq. One cargo
 # invocation for all of them (-p per scheduler; tests/check.py asserts this list equals schedulers.tsv). The BPF side needs clang with the bpf target (freedesktop-sdk's llvm enables
-# X86;AMDGPU;NVPTX;BPF), checked below the way bins/scx/check-bpf-clang.sh did on Ubuntu (the flags scx passes: -mllvm -disable-ldsx, and -disable-gotox from clang 22). The crates come
+# X86;AMDGPU;NVPTX;BPF), checked below (the flags scx passes: -mllvm -disable-ldsx, and -disable-gotox from clang 22). The crates come
 # from the `cargo` source (vendored into ./crates, .cargo/config written by the source, offline build). Fill `ref:` with bins/bst/track.sh scx.
 # Element names that are GUESSES until the first replay: components/cmake.bst, components/protobuf.bst (protoc), components/libseccomp.bst, components/libbpf.bst, components/elfutils.bst,
 # components/llvm.bst, components/zlib.bst; scx's INSTALL.md also lists pahole (not needed to compile; left out).

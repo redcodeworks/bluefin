@@ -20,7 +20,7 @@ on:
   workflow_dispatch:
 
 env:
-  IMAGE: ghcr.io/redcodeworks/dakota-layers
+  IMAGE: ghcr.io/redcodeworks/bluefin
   BASE_IMAGE: ghcr.io/projectbluefin/dakota:stable
 
 concurrency:
@@ -87,7 +87,7 @@ jobs:
           echo "Dakota ${BASE_IMAGE} is ${base_digest}"
           # only the schedule may skip; manual dispatch and pushes always build
           [ "${EVENT}" = schedule ] || exit 0
-          have=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.dakota-layers.base-digest" }}' "docker://${IMAGE}:latest" 2> /dev/null) || have=""
+          have=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.bluefin.base-digest" }}' "docker://${IMAGE}:latest" 2> /dev/null) || have=""
           if [ -z "${have}" ] || [ "${have}" = "<no value>" ]; then
             echo "::notice::building: ${IMAGE}:latest has no base-digest label (first run or unreadable)"
           elif [ "${have}" = "${base_digest}" ]; then
@@ -131,7 +131,7 @@ jobs:
           command -v skopeo > /dev/null || sudo apt-get install -y skopeo
           want=$(git rev-parse -q --verify 'HEAD^2') || fallback "HEAD is not a merge commit"
           digest=$(skopeo inspect --format '{{.Digest}}' "docker://${IMAGE}:testing") || fallback "no ${IMAGE}:testing"
-          rev=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.dakota-layers.revision" }}' "docker://${IMAGE}:testing") || fallback "cannot read the label"
+          rev=$(skopeo inspect --format '{{ index .Labels "io.redcodeworks.bluefin.revision" }}' "docker://${IMAGE}:testing") || fallback "cannot read the label"
           [ "${rev}" = "${want}" ] || fallback ":testing is revision ${rev}, the merged testing head is ${want}"
           cosign verify --key cosign.pub "${IMAGE}@${digest}" > /dev/null || fallback "no valid signature on ${digest}"
           day=$(date -u +%Y%m%d)

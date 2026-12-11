@@ -1,4 +1,4 @@
-# dakota-layers
+# bluefin
 
 My local layer on top of [Bluefin Dakota](https://github.com/projectbluefin/dakota): a derived bootc image that adds a few settings and
 programs to the stock Dakota image and leaves everything else as it is. I use it to keep my own machine's tweaks in one place that
@@ -12,9 +12,12 @@ updates together with Dakota.
 ## Install and usage
 
 ```
-sudo bootc switch ghcr.io/redcodeworks/dakota-layers:latest
+sudo bootc switch ghcr.io/redcodeworks/bluefin:latest
 systemctl reboot
 ```
+
+This image was published as `ghcr.io/redcodeworks/dakota-layers` until December 2026 (the repository was renamed to `bluefin`). The old
+image name is no longer updated: switch to the new name with the command above.
 
 To go back, pick the previous entry in the boot menu, or run `sudo bootc rollback` and reboot. To follow stock Dakota again:
 `sudo bootc switch ghcr.io/projectbluefin/dakota:stable`.
@@ -30,16 +33,16 @@ What you get on top of Dakota:
 - Performance Co-Pilot (`pmcd` and `pmlogger`, on by default): it records system metrics history to `/var/log/pcp` and answers `pminfo`, `pmstat` and `pmval` on this machine; it is not reachable from the network.
 - A larger locked-memory limit for members of the `wheel` group (games and emulators).
 - The sched_ext CPU schedulers (`scx_*`) and the extest library (`libextest.so`, for Steam Input on Wayland, only when you point `LD_PRELOAD` at it), installed but off. Pick one with `ujust scheduler` (at boot, and optionally only while a game runs through gamemode), or try one with `sudo systemctl start scx@rusty.service` (any name in
-  `/usr/share/dakota-layers/schedulers.tsv`, without the `scx_` prefix), look at `cat /sys/kernel/sched_ext/root/ops`, and go back
+  `/usr/share/bluefin/schedulers.tsv`, without the `scx_` prefix), look at `cat /sys/kernel/sched_ext/root/ops`, and go back
   with `sudo systemctl stop scx@rusty.service`.
 
 Which revision of this repository you run:
 
 ```
-skopeo inspect docker://ghcr.io/redcodeworks/dakota-layers:latest | grep -E 'dakota-layers.revision|image.version'
+skopeo inspect docker://ghcr.io/redcodeworks/bluefin:latest | grep -E 'bluefin.revision|image.version'
 ```
 
-To check the image's signature before switching: `cosign verify --key cosign.pub ghcr.io/redcodeworks/dakota-layers:latest`
+To check the image's signature before switching: `cosign verify --key cosign.pub ghcr.io/redcodeworks/bluefin:latest`
 (`cosign.pub` is in this repository).
 
 ## Adding software
