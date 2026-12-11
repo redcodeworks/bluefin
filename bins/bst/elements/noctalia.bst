@@ -12,8 +12,6 @@ kind: manual
 build-depends:
 - dakota.bst:freedesktop-sdk.bst:public-stacks/buildsystem-meson.bst
 - dakota.bst:freedesktop-sdk.bst:components/pkg-config.bst
-- dakota.bst:freedesktop-sdk.bst:components/sed.bst
-- dakota.bst:freedesktop-sdk.bst:components/grep.bst
 - dakota.bst:freedesktop-sdk.bst:components/wayland-protocols.bst
 - dakota.bst:freedesktop-sdk.bst:components/mesa-headers.bst
 - dakota.bst:freedesktop-sdk.bst:components/tomlplusplus.bst
@@ -57,15 +55,6 @@ config:
   - |
     set -e
     export PKG_CONFIG_PATH="/usr/lib/pkgconfig:/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
-    # meson does not follow Requires.private/Libs.private of a non-static dependency; the static archives need their own dependencies on the link line, so fold them into the public fields
-    for pc in /usr/lib/pkgconfig/sdbus-c++.pc /usr/lib/pkgconfig/libqalculate.pc; do
-      rp=$(sed -n 's/^Requires\.private:[[:space:]]*//p' "${pc}")
-      lp=$(sed -n 's/^Libs\.private:[[:space:]]*//p' "${pc}")
-      sed -i -e '/^Requires\.private:/d' -e '/^Libs\.private:/d' "${pc}"
-      sed -i -e "s|^Requires:.*|& ${rp}|" -e "s|^Libs:.*|& ${lp}|" "${pc}"
-      grep -q '^Requires:' "${pc}" || echo "Requires: ${rp}" >> "${pc}"
-      echo "== ${pc}"; cat "${pc}"
-    done
     # what really builds this (the CI runner's tools are not these): recorded for BUILDINFO
     {
       echo "gcc: $(g++ --version | head -n1)"; echo "meson: $(meson --version)"; echo "ninja: $(ninja --version)"; echo "glibc: $(ldd --version | head -n1)"

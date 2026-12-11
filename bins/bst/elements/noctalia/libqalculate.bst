@@ -7,6 +7,8 @@ kind: manual
 build-depends:
 - dakota.bst:freedesktop-sdk.bst:public-stacks/buildsystem-autotools.bst
 - dakota.bst:freedesktop-sdk.bst:components/pkg-config.bst
+- dakota.bst:freedesktop-sdk.bst:components/sed.bst
+- dakota.bst:freedesktop-sdk.bst:components/grep.bst
 
 depends:
 - dakota.bst:freedesktop-sdk.bst:public-stacks/runtime-minimal.bst
@@ -27,8 +29,18 @@ config:
 
   install-commands:
   - |
+    set -e
     make install DESTDIR="%{install-root}"
     rm -f "%{install-root}"/usr/lib/*.la
+    # meson does not follow Requires.private/Libs.private of a non-static dependency, and the static archive needs its own dependencies on the final link line: fold them into
+    # Requires and Libs (sed only: the sandbox has no awk)
+    pc="%{install-root}/usr/lib/pkgconfig/libqalculate.pc"
+    rp=$(sed -n 's/^Requires\.private:[[:space:]]*//p' "${pc}")
+    lp=$(sed -n 's/^Libs\.private:[[:space:]]*//p' "${pc}")
+    sed -i -e '/^Requires\.private:/d' -e '/^Libs\.private:/d' "${pc}"
+    sed -i -e "s|^Requires:.*|& ${rp}|" -e "s|^Libs:.*|& ${lp}|" "${pc}"
+    grep -q '^Requires:' "${pc}" || echo "Requires: ${rp}" >> "${pc}"
+    cat "${pc}"
     install -D -m 0644 COPYING "%{install-root}/usr/share/dakota-bins/noctalia-deps/libqalculate-COPYING"
 
 sources:
